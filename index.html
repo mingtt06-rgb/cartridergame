@@ -1,0 +1,1718 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101735">
+<title>카트 퀴즈 레이서</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{
+  --bg:#101735; --bg2:#172150; --panel:#1d2960; --panel2:#24337a; --line:#33449a;
+  --text:#f4f6ff; --muted:#a9b3e0; --yellow:#ffd23f; --orange:#ff8a1f; --red:#ff4d6d;
+  --green:#2ee59d; --blue:#3da5ff; --purple:#a979ff; --asphalt:#2a2f3d;
+  --r:16px; --shadow:0 8px 24px rgba(0,0,0,.35);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;background:var(--bg);color:var(--text);
+  -webkit-font-smoothing:antialiased;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+button{font:inherit;cursor:pointer;border:0;color:inherit;background:none}
+input,textarea,select{font:inherit;color:inherit}
+.hidden{display:none!important}
+.muted{color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 18px;border-radius:12px;font-weight:700;
+  background:var(--panel2);border:2px solid var(--line);transition:transform .08s,filter .15s;white-space:nowrap}
+.btn:hover{filter:brightness(1.12)} .btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:none;transform:none}
+.btn.primary{background:linear-gradient(180deg,#ffdf5c,#ffb703);color:#2a1a00;border-color:#ffe48a;box-shadow:0 4px 0 #b77a00}
+.btn.go{background:linear-gradient(180deg,#43f2b0,#16c47f);color:#06301f;border-color:#8ff7cf;box-shadow:0 4px 0 #0a7a4d}
+.btn.danger{background:linear-gradient(180deg,#ff6b84,#e8344f);border-color:#ff9db0;box-shadow:0 3px 0 #8e1428}
+.btn.ghost{background:transparent;border-color:var(--line)}
+.btn.big{padding:14px 26px;font-size:1.15rem}
+.btn.huge{padding:18px 34px;font-size:1.5rem;border-radius:16px}
+.panel{background:var(--panel);border:2px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--shadow)}
+h2{font-size:1.2rem;margin-bottom:14px}
+#toast{position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:9999;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{background:#0b1027ee;border:2px solid var(--line);padding:10px 18px;border-radius:12px;font-weight:700;box-shadow:var(--shadow);
+  animation:tin .25s ease-out;max-width:92vw;text-align:center}
+.toast.err{border-color:var(--red)} .toast.ok{border-color:var(--green)}
+@keyframes tin{from{transform:translateY(-12px);opacity:0}}
+.spinner{width:22px;height:22px;border:3px solid #fff3;border-top-color:var(--yellow);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---------- Kart ---------- */
+.kart{--ks:1;position:relative;width:calc(72px*var(--ks));height:calc(44px*var(--ks));flex:none}
+.kart .kin{position:absolute;inset:0}
+.kart .kbody{position:absolute;left:8%;right:4%;bottom:22%;height:36%;background:var(--kc,#ff4d6d);
+  border-radius:10px 22px 8px 8px;box-shadow:inset 0 -5px 0 rgba(0,0,0,.25),inset 0 3px 0 rgba(255,255,255,.35)}
+.kart .kbody::after{content:"";position:absolute;right:-4%;top:28%;width:16%;height:40%;background:#fff8;border-radius:4px}
+.kart .kface{position:absolute;left:28%;bottom:38%;font-size:calc(28px*var(--ks));line-height:1;filter:drop-shadow(0 2px 1px #0006)}
+.kart .w{position:absolute;bottom:0;width:23%;aspect-ratio:1;border-radius:50%;background:#15151c;border:calc(3px*var(--ks)) solid #6b6f80}
+.kart .w1{left:12%}.kart .w2{right:8%}
+.kart .flame{position:absolute;left:-30%;bottom:18%;font-size:calc(22px*var(--ks));display:none;transform:scaleX(-1) rotate(-90deg)}
+.kart.boosting .flame{display:block;animation:flick .12s infinite alternate}
+.kart.boosting .kin{animation:rumble .2s infinite}
+@keyframes flick{to{transform:scaleX(-1.3) rotate(-90deg) scaleY(.8);opacity:.75}}
+@keyframes rumble{50%{transform:translateY(-1px)}}
+.kart.spinning .kin{animation:kspin .55s linear infinite}
+@keyframes kspin{to{transform:rotate(360deg)}}
+.kart.shielded::before{content:"";position:absolute;inset:-14%;border-radius:50%;border:3px solid #6cd0ff;box-shadow:0 0 12px #3da5ff,inset 0 0 10px #3da5ff88;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.5}}
+.kart.idle .kin{animation:idle .18s infinite}
+@keyframes idle{50%{transform:translate(1px,-1px)}}
+
+/* ---------- Home ---------- */
+.home{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:30px;
+  background:radial-gradient(1200px 600px at 50% -10%,#2b3d9a 0%,transparent 60%),var(--bg)}
+.logo-big{font-size:clamp(2.2rem,6vw,4.2rem);font-weight:900;letter-spacing:-1px;text-align:center;
+  background:linear-gradient(180deg,#fff 30%,var(--yellow));-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 4px 0 #0007)}
+.home p.sub{color:var(--muted);text-align:center;font-size:1.1rem;margin-top:8px}
+.home-btns{display:flex;gap:20px;flex-wrap:wrap;justify-content:center}
+.home-btns button{width:260px;padding:28px 20px;border-radius:22px;font-size:1.6rem;font-weight:800;border:3px solid #fff3;
+  box-shadow:0 8px 0 #0006;transition:transform .1s}
+.home-btns button:active{transform:translateY(4px)}
+.home-btns small{display:block;font-size:1rem;font-weight:600;opacity:.85;margin-top:6px}
+.hb-t{background:linear-gradient(160deg,#ff9b3d,#ff5a5f)} .hb-s{background:linear-gradient(160deg,#41c7ff,#5b6cff)}
+.home-road{width:min(900px,92vw);height:86px;background:var(--asphalt);border-radius:14px;position:relative;overflow:hidden;
+  border-top:4px solid #fff4;border-bottom:4px solid #fff4}
+.home-road::after{content:"";position:absolute;left:0;right:0;top:50%;border-top:4px dashed #fff6}
+.home-road .kart{position:absolute;top:18px;animation:drive 6s linear infinite}
+@keyframes drive{from{left:-90px}to{left:100%}}
+
+/* ---------- Teacher setup ---------- */
+.t-wrap{max-width:1100px;margin:0 auto;padding:18px 20px 120px;display:flex;flex-direction:column;gap:18px}
+.topbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.topbar .logo{font-size:1.5rem;font-weight:900}
+.sp{flex:1}
+.conn{font-size:.85rem;padding:6px 10px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
+.opt-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 0;border-bottom:1px dashed var(--line)}
+.opt-row:last-child{border-bottom:0}
+.opt-row>label:first-child{width:96px;font-weight:800;color:var(--muted)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{padding:9px 16px;border-radius:999px;background:var(--bg2);border:2px solid var(--line);font-weight:700}
+.chip.on{background:var(--yellow);color:#2a1a00;border-color:#fff3a8}
+.numin{width:90px;padding:9px 10px;border-radius:10px;border:2px solid var(--line);background:var(--bg2);font-weight:800;text-align:center}
+.switch{position:relative;width:58px;height:32px;display:inline-block}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:#4a5280;border-radius:999px;transition:.2s}
+.switch span::after{content:"";position:absolute;left:4px;top:4px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s}
+.switch input:checked+span{background:var(--green)} .switch input:checked+span::after{left:30px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tab{padding:10px 18px;border-radius:12px 12px 0 0;background:var(--bg2);font-weight:800;border:2px solid var(--line);border-bottom:0;opacity:.7}
+.tab.on{opacity:1;background:var(--panel2)}
+.drop{border:3px dashed var(--line);border-radius:16px;padding:34px;text-align:center;background:var(--bg2);transition:.15s;cursor:pointer}
+.drop.over{border-color:var(--yellow);background:#2a3570}
+.drop .big{font-size:2.6rem}
+.drop .fname{margin-top:10px;font-weight:800;color:var(--yellow)}
+textarea.paste{width:100%;min-height:220px;border-radius:14px;border:2px solid var(--line);background:var(--bg2);padding:14px;resize:vertical;line-height:1.55}
+.counter{text-align:right;font-size:.85rem;color:var(--muted);margin-top:4px}
+.gen-row{display:flex;align-items:center;gap:12px;margin-top:16px;flex-wrap:wrap}
+#genStatus{color:var(--muted);font-weight:600}
+
+/* review */
+.qlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.qcard{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.qhead{display:flex;align-items:center;gap:8px}
+.qhead b{background:var(--yellow);color:#2a1a00;padding:2px 10px;border-radius:8px}
+.qhead .x{margin-left:auto;opacity:.7;font-size:1.1rem} .qhead .x:hover{opacity:1}
+.qcard textarea{width:100%;min-height:56px;border-radius:10px;border:2px solid var(--line);background:var(--bg2);padding:8px 10px;resize:vertical;font-weight:700}
+.opt{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:10px;border:2px solid transparent}
+.opt.ans{border-color:var(--green);background:#2ee59d1a}
+.opt .num{width:24px;height:24px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;font-size:.8rem;font-weight:800;flex:none}
+.opt input[type=text]{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg2)}
+.opt input[type=radio]{accent-color:var(--green);width:18px;height:18px}
+.expl{font-size:.82rem;color:var(--muted)}
+.addq{border:3px dashed var(--line);border-radius:14px;display:grid;place-items:center;min-height:140px;font-weight:800;color:var(--muted);font-size:1.1rem}
+.bottombar{position:fixed;left:0;right:0;bottom:0;background:#0b1027f0;border-top:2px solid var(--line);padding:12px 20px;display:flex;gap:10px;align-items:center;z-index:50;flex-wrap:wrap}
+
+/* modal */
+.modal-bg{position:fixed;inset:0;background:#000a;z-index:200;display:grid;place-items:center;padding:16px}
+.modal{background:var(--panel);border:2px solid var(--line);border-radius:18px;padding:22px;width:min(560px,100%);max-height:92vh;overflow:auto}
+.modal h3{margin:16px 0 8px;font-size:1rem}
+.modal label{display:block;font-size:.88rem;color:var(--muted);margin:8px 0 4px}
+.modal input{width:100%;padding:10px 12px;border-radius:10px;border:2px solid var(--line);background:var(--bg2)}
+.modal .row{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+.note{font-size:.82rem;color:var(--muted);line-height:1.5;margin-top:6px}
+
+/* ---------- Lobby ---------- */
+.lobby{height:100vh;display:grid;grid-template-columns:minmax(340px,34%) 1fr;gap:18px;padding:18px}
+.lobby-left{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
+.join-guide{font-size:1.15rem;line-height:1.5}
+#qr{background:#fff;padding:14px;border-radius:16px;min-width:200px;min-height:200px;display:grid;place-items:center;color:#222}
+#qr img,#qr canvas{width:min(30vh,300px)!important;height:auto!important}
+.pin-label{color:var(--muted);font-weight:800;margin-top:6px}
+.pin{font-size:clamp(3rem,6vw,5.4rem);font-weight:900;letter-spacing:.12em;color:var(--yellow);line-height:1}
+.url{font-size:.8rem;color:var(--muted);word-break:break-all;max-width:100%}
+.lobby-right{display:flex;flex-direction:column;min-height:0}
+.lr-head{display:flex;align-items:center;gap:12px}
+.lr-head h2{margin:0;font-size:1.5rem}
+.cnt{color:var(--yellow);font-size:2rem}
+.pgrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;align-content:start;padding:14px 2px}
+.pcell{background:var(--bg2);border:2px solid var(--line);border-radius:14px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:6px;animation:popin .35s cubic-bezier(.2,1.6,.4,1)}
+.pcell .nm{font-weight:800;font-size:1.05rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes popin{from{transform:scale(.3);opacity:0}}
+.lobby-foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-top:2px dashed var(--line);padding-top:14px}
+.sum-chips{display:flex;gap:8px;flex-wrap:wrap;flex:1}
+.sum-chips span{background:var(--bg2);border:1px solid var(--line);padding:6px 12px;border-radius:999px;font-weight:700;font-size:.9rem}
+.empty{color:var(--muted);text-align:center;padding:40px;font-size:1.2rem;grid-column:1/-1}
+
+/* ---------- Race (projector) ---------- */
+.race{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.race-head{display:flex;align-items:center;gap:16px;padding:10px 18px;background:#0b1027;border-bottom:3px solid var(--line);flex:none}
+.rh-code{font-weight:800;color:var(--muted)} .rh-code b{color:var(--yellow);font-size:1.4rem;letter-spacing:.08em}
+.rh-main{font-size:2rem;font-weight:900;font-variant-numeric:tabular-nums;margin:0 auto}
+.rh-main.warn{color:var(--red);animation:pulse .6s infinite}
+.rh-fin{font-weight:800;background:var(--bg2);padding:6px 12px;border-radius:10px}
+.track-wrap{flex:65 1 0;min-height:0;padding:10px 14px 6px;position:relative}
+.track{position:relative;height:100%;background:linear-gradient(180deg,#30364a,#252a38);border-radius:16px;border:3px solid #4a5170;overflow:hidden}
+.ruler{position:absolute;left:62px;right:18px;top:0;height:26px;font-size:.8rem;color:#cfd5ff;font-weight:700}
+.ruler span{position:absolute;transform:translateX(-50%);top:5px;white-space:nowrap}
+.lane{position:absolute;left:0;right:0;transition:top .7s cubic-bezier(.3,.9,.3,1);border-top:2px dashed #ffffff22}
+.lane .rk{position:absolute;left:8px;top:50%;transform:translateY(-50%);width:44px;height:min(40px,80%);border-radius:10px;background:#0006;
+  display:grid;place-items:center;font-weight:900;font-size:1.05rem}
+.lane.r1 .rk{background:#ffd23f;color:#3b2a00}.lane.r2 .rk{background:#d9e1ff;color:#223}.lane.r3 .rk{background:#e19a5a;color:#311}
+.road{position:absolute;left:62px;right:18px;top:0;bottom:0}
+.road::after{content:"";position:absolute;right:0;top:0;bottom:0;width:14px;
+  background:repeating-conic-gradient(#fff 0 25%,#111 0 50%) 0 0/14px 14px;opacity:.9}
+.racer{position:absolute;top:50%;transform:translateY(-50%);transition:left 1s cubic-bezier(.25,.9,.3,1);display:flex;align-items:center;z-index:2}
+.racer .tag{position:absolute;left:100%;margin-left:6px;white-space:nowrap;font-weight:800;font-size:calc(var(--lh)*.3);
+  background:#000a;padding:2px 8px;border-radius:8px;line-height:1.3}
+.racer.flip .tag{left:auto;right:100%;margin-left:0;margin-right:6px}
+.racer .tag small{color:var(--yellow);margin-left:6px;font-weight:700}
+.racer .fx{position:absolute;left:30%;top:-40%;font-size:calc(var(--lh)*.5);animation:bob .5s infinite alternate}
+@keyframes bob{to{transform:translateY(-4px)}}
+.racer.done .tag{background:#16c47fcc}
+.more{position:absolute;right:28px;bottom:8px;background:#000a;padding:4px 10px;border-radius:8px;font-size:.85rem;font-weight:700;z-index:3}
+.ticker{flex:35 1 0;min-height:0;padding:6px 14px 12px;display:flex;flex-direction:column}
+.ticker-in{flex:1;min-height:0;background:#06091a;border:3px solid #3a467f;border-radius:14px;padding:10px 16px;overflow:hidden;
+  box-shadow:inset 0 0 30px #3da5ff22}
+.ticker-title{font-weight:900;color:var(--yellow);margin-bottom:6px;display:flex;justify-content:space-between}
+.tline{padding:3px 0;font-weight:700;color:#c8cff5;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:tin .3s}
+.tline.hot{font-size:clamp(1.05rem,1.9vh,1.45rem);color:#fff}
+.tline.hot:first-of-type{color:var(--yellow);text-shadow:0 0 12px #ffd23f88}
+.tline .tm{color:#7d88c2;font-size:.8em;margin-right:10px;font-variant-numeric:tabular-nums}
+.tline.t-banana{color:#ffe066}.tline.t-attack{color:#7fd3ff}.tline.t-popcorn{color:#ffc4a3}.tline.t-gift{color:#d6b3ff}
+.tline.t-finish,.tline.t-lead{color:#7dffc6}.tline.t-shield{color:#a6d8ff}.tline.t-system{color:var(--yellow)}
+
+/* demo phone */
+.phone{position:fixed;right:14px;bottom:14px;width:340px;height:min(640px,86vh);z-index:120;background:#000;border-radius:28px;border:6px solid #3a3f55;
+  box-shadow:0 18px 40px #000a;display:flex;flex-direction:column;overflow:hidden}
+.phone.min{height:44px;width:220px}
+body.has-phone .lobby,body.has-phone .race,body.has-phone .podium-wrap{padding-right:370px}
+body.has-phone.phone-min .lobby,body.has-phone.phone-min .race,body.has-phone.phone-min .podium-wrap{padding-right:0}
+body.has-phone.phone-min .race-head{padding-right:240px}
+.phone-h{background:#3a3f55;padding:6px 10px;display:flex;align-items:center;gap:6px;font-size:.85rem;font-weight:800}
+.phone-h a{color:var(--blue);font-weight:700;font-size:.78rem;margin-left:auto}
+.phone iframe{flex:1;border:0;width:100%;background:var(--bg)}
+
+/* podium */
+.podium-wrap{min-height:100vh;padding:24px;display:flex;flex-direction:column;align-items:center;gap:20px;position:relative;overflow:hidden}
+.podium-wrap h1{font-size:clamp(2rem,4vw,3.2rem);font-weight:900;color:var(--yellow)}
+.podium{display:flex;align-items:flex-end;gap:18px;justify-content:center}
+.pod{display:flex;flex-direction:column;align-items:center;gap:8px;width:200px;animation:rise .9s cubic-bezier(.2,1.3,.4,1) both}
+.pod .nm{font-weight:900;font-size:1.4rem} .pod .ds{color:var(--muted);font-weight:700}
+.pod .block{width:100%;border-radius:14px 14px 0 0;display:grid;place-items:center;font-size:3rem;font-weight:900;color:#0008}
+.pod.p1 .block{height:200px;background:linear-gradient(#ffe36e,#ffb703)} .pod.p2 .block{height:150px;background:linear-gradient(#f2f5ff,#b8c2e8)}
+.pod.p3 .block{height:110px;background:linear-gradient(#f3b47c,#c9773c)}
+.pod.p1{animation-delay:.9s}.pod.p2{animation-delay:.45s}
+@keyframes rise{from{transform:translateY(80px);opacity:0}}
+.report{width:min(1000px,100%)}
+.rtable{width:100%;border-collapse:collapse;margin-top:10px}
+.rtable th,.rtable td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line)}
+.rtable th{color:var(--muted);font-size:.85rem}
+.rtable td.n{text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:8px;background:#0005;border-radius:99px;overflow:hidden;width:120px;display:inline-block;vertical-align:middle;margin-right:6px}
+.bar i{display:block;height:100%;background:var(--green)}
+.confetti{position:absolute;top:-40px;font-size:1.6rem;animation:fall linear forwards;pointer-events:none}
+@keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
+
+/* ---------- Student ---------- */
+.s-wrap{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;max-width:560px;margin:0 auto;position:relative}
+.s-center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+.s-title{font-size:1.9rem;font-weight:900}
+.pin-in{width:100%;max-width:320px;font-size:2.4rem;font-weight:900;text-align:center;letter-spacing:.25em;padding:14px;border-radius:16px;border:3px solid var(--line);background:var(--bg2)}
+.nick-in{width:100%;max-width:320px;font-size:1.4rem;font-weight:800;text-align:center;padding:12px;border-radius:14px;border:3px solid var(--line);background:var(--bg2)}
+.kgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:100%;max-width:380px}
+.kopt{background:var(--bg2);border:3px solid var(--line);border-radius:14px;padding:8px 0;display:grid;place-items:center;min-width:0}
+.kopt .kart{--ks:.78}
+.kopt.on{border-color:var(--yellow);background:#3a3a20;transform:scale(1.05)}
+.s-wait .kart{--ks:2.2}
+.vroom{font-size:1.4rem;font-weight:900;color:var(--yellow);animation:pulse .8s infinite}
+.s-top{position:sticky;top:0;z-index:20;background:#0b1027f2;border-bottom:2px solid var(--line);padding:8px 10px 6px}
+.st1{display:flex;gap:6px;font-size:.86rem;font-weight:800;white-space:nowrap;overflow:hidden}
+.st1 span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;background:var(--bg2);border-radius:8px;padding:4px 6px;text-align:center}
+.st1 span.me{outline:2px solid var(--yellow)}
+.st2{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:.86rem;font-weight:700;flex-wrap:wrap}
+.st2 .myrank{font-size:1.05rem;font-weight:900;color:var(--yellow)}
+.st2 .clock{margin-left:auto;background:var(--panel2);padding:3px 10px;border-radius:999px;font-weight:900;font-variant-numeric:tabular-nums}
+.st2 .clock.warn{background:var(--red)}
+.s-status{display:flex;align-items:center;gap:10px;padding:10px 12px}
+.s-status .kart{--ks:.9}
+.gauge{flex:1;height:12px;background:#0006;border-radius:99px;overflow:hidden;position:relative}
+.gauge i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#ff8a1f,#ffd23f);border-radius:99px;transition:width .2s linear}
+.combo{font-weight:900;color:var(--orange);min-width:62px;text-align:right}
+.shield-ic{font-size:1.3rem;opacity:.25}.shield-ic.on{opacity:1;filter:drop-shadow(0 0 6px #3da5ff)}
+.s-quiz{flex:1;display:flex;flex-direction:column;padding:4px 12px 14px;gap:12px}
+.qbox{background:#fff;color:#1b1f3a;border-radius:18px;padding:18px 16px;font-size:clamp(1.15rem,4.6vw,1.45rem);font-weight:800;line-height:1.45;
+  box-shadow:0 6px 0 #0005;min-height:110px;display:flex;flex-direction:column;justify-content:center;word-break:keep-all}
+.qbox .qn{font-size:.8rem;color:#7a80a8;margin-bottom:6px}
+.answers{display:grid;grid-template-columns:1fr;gap:10px}
+.ans{display:flex;align-items:center;gap:12px;text-align:left;padding:14px 14px;border-radius:16px;font-size:clamp(1rem,4.2vw,1.2rem);font-weight:800;
+  box-shadow:0 5px 0 #0006;min-height:62px;transition:transform .07s,opacity .2s;word-break:keep-all}
+.ans:active{transform:translateY(3px);box-shadow:0 2px 0 #0006}
+.ans .n{width:34px;height:34px;border-radius:50%;background:#fff3;display:grid;place-items:center;flex:none;font-weight:900}
+.a0{background:#ff5a6e}.a1{background:#3d8bff}.a2{background:#f5b700;color:#2b1d00}.a3{background:#1fbf75}
+.ans.dim{opacity:.35}.ans.right{outline:4px solid #fff;animation:pop .4s}.ans.wrong{opacity:.6;filter:grayscale(.6)}
+@keyframes pop{50%{transform:scale(1.04)}}
+.ov{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+.ov.stun{background:#ffd23fe8;color:#3b2a00;animation:shake .35s infinite}
+.ov.stun.water{background:#3da5ffe8;color:#04203d}
+.ov .bigemo{font-size:5rem;animation:kspin 1s linear infinite}
+.ov .cd{font-size:3.4rem;font-weight:900}
+.ov .msg{font-size:1.25rem;font-weight:900;line-height:1.4;max-width:420px}
+.ov .hint{background:#fff9;padding:10px 14px;border-radius:12px;font-weight:800;color:#222;max-width:420px}
+@keyframes shake{25%{transform:translate(-4px,2px)}75%{transform:translate(4px,-2px)}}
+.ov.modal2{background:#05081ccc;backdrop-filter:blur(3px)}
+.atk-banner{font-size:1.6rem;font-weight:900;color:var(--yellow);animation:pop .6s infinite}
+.atk-list{display:flex;flex-direction:column;gap:10px;width:100%;max-width:360px}
+.atk-btn{display:flex;align-items:center;gap:10px;background:linear-gradient(180deg,#4fb6ff,#2f6dff);border-radius:16px;padding:10px 14px;font-weight:900;font-size:1.2rem;box-shadow:0 5px 0 #0007}
+.atk-btn .kart{--ks:.8}
+.atk-btn small{margin-left:auto;font-size:.9rem;opacity:.9}
+.tbar{width:100%;max-width:360px;height:10px;background:#fff2;border-radius:99px;overflow:hidden}
+.tbar i{display:block;height:100%;background:var(--yellow);animation:shrink linear forwards}
+@keyframes shrink{from{width:100%}to{width:0}}
+.giftbox{font-size:7rem;animation:wiggle .5s infinite;filter:drop-shadow(0 8px 0 #0006)}
+@keyframes wiggle{25%{transform:rotate(-10deg) scale(1.05)}75%{transform:rotate(10deg) scale(1.05)}}
+.reward{font-size:5rem;animation:popin .5s cubic-bezier(.2,1.6,.4,1)}
+.fxlayer{position:fixed;inset:0;pointer-events:none;z-index:90;overflow:hidden}
+.popc{position:absolute;font-size:2.6rem;animation:popfly 3s ease-out forwards}
+@keyframes popfly{0%{transform:translateY(0) scale(.4) rotate(0)}20%{transform:translateY(-30px) scale(1.2)}100%{transform:translateY(40vh) scale(1) rotate(400deg);opacity:.2}}
+.plus{position:absolute;left:50%;top:38%;transform:translateX(-50%);font-size:2.6rem;font-weight:900;color:var(--yellow);text-shadow:0 4px 0 #0008;animation:floatup 1s ease-out forwards}
+@keyframes floatup{to{transform:translate(-50%,-80px);opacity:0}}
+.flash-g{position:absolute;inset:0;background:#2ee59d44;animation:fade .6s forwards}
+@keyframes fade{to{opacity:0}}
+.s-result .medal{font-size:6rem}
+.s-result .rk{font-size:3rem;font-weight:900;color:var(--yellow)}
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:360px}
+.statgrid div{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:12px}
+.statgrid b{display:block;font-size:1.5rem;color:var(--yellow)}
+.items{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:360px}
+.items span{background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-weight:700;font-size:.9rem}
+.err-box{background:#ff4d6d22;border:2px solid var(--red);border-radius:12px;padding:10px 14px;font-weight:700}
+
+@media (max-width:900px){
+  .lobby{grid-template-columns:1fr;height:auto;min-height:100vh}
+  .rh-main{font-size:1.4rem}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast"></div>
+<script>
+'use strict';
+/* =====================================================================
+   0. 고정 설정 (선택)
+   - 웹에 배포할 때 아래 두 값을 채워 두면, 학생 QR 링크가 짧아지고
+     매번 ⚙️ 연결 설정에 입력할 필요가 없습니다. (anon key는 공개용 키입니다)
+   ===================================================================== */
+const HARD = { SUPABASE_URL: '', SUPABASE_ANON_KEY: '' };
+const DEFAULT_MODEL = 'gemini-3.5-flash';
+const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash'];
+
+/* =====================================================================
+   1. 공통 유틸
+   ===================================================================== */
+const RULES = { STEP: 100, GOLD: 150, POPCORN: 50, WATER: 80, STUN_WRONG: 3000, STUN_BANANA: 3000, STUN_WATER: 2000, BOOST_MS: 5000 };
+const TIME_Q = { 60: 15, 180: 25, 300: 35, 600: 50 };
+const KARTS = ['🐶','🐱','🐰','🦊','🐼','🐯','🐸','🐧','🐨','🦁','🐹','🐵'];
+const DIFF_LABEL = { low: '하', mid: '중', high: '상' };
+const app = document.getElementById('app');
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fmt = n => Math.round(n || 0).toLocaleString('ko-KR');
+const toMs = x => x == null ? null : (typeof x === 'number' ? x : Date.parse(x));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const lsGet = (k, d = null) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const lsDel = k => { try { localStorage.removeItem(k); } catch {} };
+const params = new URLSearchParams(location.search);
+const MEDALS = ['🥇', '🥈', '🥉'];
+
+function toast(msg, type = '', ms = 2600) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type; el.textContent = msg;
+  $('#toast').appendChild(el);
+  setTimeout(() => el.remove(), ms);
+}
+function rankCmp(a, b) {
+  const af = toMs(a.finished_at), bf = toMs(b.finished_at);
+  if (af && bf) return af - bf;
+  if (af) return -1; if (bf) return 1;
+  return (b.distance - a.distance) || (toMs(a.created_at) - toMs(b.created_at));
+}
+function kartColor(seed) {
+  let h = 0; for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `hsl(${h % 360} 85% 58%)`;
+}
+function kartHTML(emoji, seed, cls = '', style = '') {
+  return `<div class="kart ${cls}" style="--kc:${kartColor(seed)};${style}"><div class="kin"><span class="flame">🔥</span><div class="kbody"></div><span class="kface">${esc(emoji)}</span><i class="w w1"></i><i class="w w2"></i></div></div>`;
+}
+const ERR = {
+  ROOM_NOT_FOUND: '방을 찾을 수 없어요. PIN 번호를 확인해 주세요.', ROOM_FINISHED: '이미 끝난 레이스예요.',
+  NICKNAME_TAKEN: '이미 사용 중인 닉네임이에요. 다른 이름을 써 주세요.', BAD_NICKNAME: '닉네임은 1~10글자로 입력해 주세요.',
+  ROOM_FULL: '방이 가득 찼어요 (최대 60명).', INVALID_PLAYER: '입장 정보가 만료되었어요. 다시 입장해 주세요.', NOT_HOST: '방장 권한이 없어요.'
+};
+function errMsg(e) {
+  const m = String(e?.message || e);
+  for (const k in ERR) if (m.includes(k)) return ERR[k];
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return '네트워크 연결을 확인해 주세요.';
+  if (/Could not find the function|schema cache/i.test(m)) return 'Supabase에 supabase_setup.sql 이 아직 실행되지 않은 것 같아요.';
+  return m;
+}
+const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
+
+/* ---------- 설정 저장 ---------- */
+function getCfg() {
+  const c = lsGet('kqr-cfg', {}) || {};
+  if (HARD.SUPABASE_URL && HARD.SUPABASE_ANON_KEY) { c.supabaseUrl = HARD.SUPABASE_URL; c.supabaseKey = HARD.SUPABASE_ANON_KEY; c.hard = true; }
+  return c;
+}
+function setCfg(c) { const { hard, ...rest } = c; lsSet('kqr-cfg', rest); }
+(function readHashCfg() {
+  const m = location.hash.match(/c=([^&]+)/);
+  if (!m) return;
+  try {
+    const o = JSON.parse(b64d(m[1]));
+    if (o.u && o.k) { const c = getCfg(); c.supabaseUrl = o.u; c.supabaseKey = o.k; setCfg(c); }
+  } catch {}
+})();
+const hasSupa = () => { const c = getCfg(); return !!(c.supabaseUrl && c.supabaseKey); };
+
+/* ---------- 효과음 (WebAudio, 파일 불필요) ---------- */
+const Sound = {
+  on: lsGet('kqr-sound', true), ctx: null,
+  init() { if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch {} } if (this.ctx?.state === 'suspended') this.ctx.resume(); },
+  tone(freqs, dur = .1, type = 'square', vol = .06, gap = 0) {
+    if (!this.on || !this.ctx) return;
+    let t = this.ctx.currentTime;
+    for (const f of freqs) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      o.connect(g); g.connect(this.ctx.destination); o.start(t); o.stop(t + dur + .02);
+      t += gap || dur * .8;
+    }
+  },
+  correct() { this.tone([660, 880, 1175], .09, 'square', .05); },
+  wrong() { this.tone([330, 220, 165], .16, 'sawtooth', .05); },
+  hit() { this.tone([900, 300], .12, 'triangle', .08); },
+  gift() { this.tone([784, 988, 1175, 1568], .08, 'triangle', .07); },
+  finish() { this.tone([523, 659, 784, 1047, 784, 1047], .14, 'square', .06); },
+  tick() { this.tone([1400], .03, 'square', .02); },
+  start() { this.tone([440, 440, 440, 880], .22, 'square', .07, .5); },
+  pop() { this.tone([1200, 600], .06, 'square', .05); },
+  toggle() { this.on = !this.on; lsSet('kqr-sound', this.on); return this.on; }
+};
+document.addEventListener('pointerdown', () => Sound.init(), { capture: true });
+
+/* =====================================================================
+   2. 데모용 로컬 서버 (Supabase SQL 과 동일한 규칙을 JS 로 구현)
+   ===================================================================== */
+class LocalServer {
+  constructor() { this.rooms = {}; this.secrets = {}; this.players = {}; this.ptok = {}; this.events = []; this.evId = 0; this.ls = new Set(); }
+  on(fn) { this.ls.add(fn); return () => this.ls.delete(fn); }
+  emit(k, d) { this.ls.forEach(f => { try { f(k, d); } catch (e) { console.error(e); } }); }
+  ev(room, type, msg, actor = null, target = null) {
+    const e = { id: ++this.evId, room_id: room, event_type: type, message: msg, actor_player_id: actor, target_player_id: target, created_at: Date.now() };
+    this.events.push(e); if (this.events.length > 600) this.events.shift();
+    this.emit('event', e);
+  }
+  touch(p) { this.emit('player', { ...p }); }
+  roomPs(rid) { return Object.values(this.players).filter(p => p.room_id === rid); }
+  ranked(rid) { return this.roomPs(rid).sort(rankCmp); }
+  rankOf(p) { return this.ranked(p.room_id).findIndex(x => x.id === p.id) + 1; }
+  leader(rid) { return this.ranked(rid)[0]?.id; }
+  tier(p) { const n = this.roomPs(p.room_id).length, pct = (this.rankOf(p) - 1) / Math.max(n, 1); return pct < .3 ? 'top' : pct >= .7 ? 'bottom' : 'mid'; }
+  auth(pid, tok) { const p = this.players[pid]; if (!p || this.ptok[pid] !== tok) throw new Error('INVALID_PLAYER'); return p; }
+  pub(p) { return p ? { id: p.id, nickname: p.nickname, kart_type: p.kart_type, distance: p.distance, finished: !!p.finished_at } : null; }
+  host(rid, t) { if (!this.secrets[rid] || this.secrets[rid].host !== t) throw new Error('NOT_HOST'); }
+  findCode(code) { return Object.values(this.rooms).find(r => r.room_code === String(code).trim()); }
+
+  async createRoom(settings, questions, answers) {
+    let code; do { code = String(100000 + Math.floor(Math.random() * 900000)); } while (this.findCode(code));
+    const id = uid(), host = uid();
+    this.rooms[id] = { id, room_code: code, status: 'waiting', settings, questions, started_at: null, created_at: Date.now() };
+    this.secrets[id] = { answers, host };
+    return { room_id: id, room_code: code, host_token: host };
+  }
+  async startRace(rid, t) {
+    this.host(rid, t); const r = this.rooms[rid];
+    if (r.status === 'waiting') { r.status = 'racing'; r.started_at = Date.now(); this.emit('room', { ...r }); this.ev(rid, 'system', '🚦 레이스 시작! 모두 힘차게 출발!'); }
+    return { ok: true, started_at: r.started_at, server_now: Date.now() };
+  }
+  async endRace(rid, t) { this.host(rid, t); this.finishRoom(rid, '🏆 레이스 종료! 시상식을 시작합니다!'); return { ok: true }; }
+  finishRoom(rid, msg) {
+    const r = this.rooms[rid];
+    if (r.status !== 'finished') { r.status = 'finished'; r.ended_at = Date.now(); this.emit('room', { ...r }); this.ev(rid, 'system', msg); }
+  }
+  async getRoom(rid) { return { ...this.rooms[rid] }; }
+  async listPlayers(rid) { return this.roomPs(rid).map(p => ({ ...p })); }
+  async recentEvents(rid) { return this.events.filter(e => e.room_id === rid).slice(-30).reverse(); }
+  subscribe(rid, h) {
+    return this.on((k, d) => {
+      if (k === 'room' && d.id === rid) h.onRoom?.(d);
+      else if (k === 'player' && d.room_id === rid) h.onPlayer?.(d);
+      else if (k === 'event' && d.room_id === rid) h.onEvent?.(d);
+    });
+  }
+  async getRoomByCode(code) {
+    const r = this.findCode(code); if (!r) return null;
+    return { id: r.id, room_code: r.room_code, status: r.status, settings: r.settings, questions: r.questions, started_at: r.started_at };
+  }
+  async joinRoom(code, nick, kart) {
+    const r = this.findCode(code);
+    if (!r) throw new Error('ROOM_NOT_FOUND');
+    if (r.status === 'finished') throw new Error('ROOM_FINISHED');
+    nick = String(nick || '').trim();
+    if (nick.length < 1 || nick.length > 10) throw new Error('BAD_NICKNAME');
+    const ps = this.roomPs(r.id);
+    if (ps.length >= 60) throw new Error('ROOM_FULL');
+    if (ps.some(p => p.nickname === nick)) throw new Error('NICKNAME_TAKEN');
+    const order = shuffle([...Array(r.questions.length).keys()]);
+    const p = { id: uid(), room_id: r.id, nickname: nick, kart_type: kart || '🐶', distance: 0, combo: 0, correct_count: 0, answered_count: 0,
+      q_order: order, current_q: order[0], has_shield: false, attack_ready: false, gift_pending: false, stun_until: null, finished_at: null, created_at: Date.now() };
+    this.players[p.id] = p; const tok = uid(); this.ptok[p.id] = tok;
+    this.touch(p);
+    return { player_id: p.id, token: tok, room_id: r.id, status: r.status, current_q: p.current_q };
+  }
+  afterMove(p) {
+    const r = this.rooms[p.room_id];
+    if (r.settings.mode === 'questions' && !p.finished_at && p.distance >= r.settings.target_distance) {
+      p.finished_at = Date.now();
+      const k = this.roomPs(r.id).filter(x => x.finished_at).length;
+      this.ev(r.id, 'finish', `🏁 [${p.nickname}]님이 ${k}등으로 결승선을 통과했습니다!`, p.id);
+      if (this.roomPs(r.id).every(x => x.finished_at)) this.finishRoom(r.id, '🏆 모든 레이서가 결승선을 통과했습니다! 레이스 종료!');
+      return true;
+    }
+    return false;
+  }
+  leadCheck(p, before) {
+    if (this.leader(p.room_id) === p.id && before !== p.id && this.roomPs(p.room_id).length > 1 && !p.finished_at)
+      this.ev(p.room_id, 'lead', `👑 [${p.nickname}]님이 1등으로 올라섰습니다! 대역전!`, p.id);
+  }
+  targets(p) {
+    return this.roomPs(p.room_id).filter(x => x.id !== p.id && !x.finished_at && x.distance > p.distance)
+      .sort((a, b) => a.distance - b.distance).slice(0, 3).map(x => this.pub(x));
+  }
+  async submitAnswer(pid, tok, qidx, sel) {
+    const p = this.auth(pid, tok), r = this.rooms[p.room_id], now = Date.now();
+    if (r.status !== 'racing') return { ok: false, reason: r.status === 'waiting' ? 'not_started' : 'race_over', server_now: now };
+    if (r.settings.mode === 'time' && now > r.started_at + r.settings.time_limit * 1000) return { ok: false, reason: 'time_over', server_now: now };
+    if (p.finished_at) return { ok: false, reason: 'finished', server_now: now };
+    if (p.stun_until && p.stun_until > now) return { ok: false, reason: 'stunned', stun_until: p.stun_until, server_now: now };
+    if (qidx !== p.current_q) return { ok: false, reason: 'stale', current_q: p.current_q, server_now: now };
+    const ans = this.secrets[r.id].answers[String(qidx)], correct = ans === sel, n = r.questions.length;
+    const allow = r.settings.allow_attack !== false;
+    let next;
+    if (p.answered_count + 1 < n) next = p.q_order[p.answered_count + 1];
+    else { next = Math.floor(Math.random() * n); if (n > 1 && next === p.current_q) next = (next + 1) % n; }
+    const before = this.leader(r.id); let finished = false;
+    p.answered_count++; p.current_q = next;
+    if (correct) {
+      p.distance += RULES.STEP; p.combo++; p.correct_count++; p.attack_ready = allow && p.combo % 3 === 0;
+      this.ev(r.id, 'boost', `🚀 [${p.nickname}]님이 정답을 맞히고 5초 부스터로 질주합니다!`, p.id);
+      finished = this.afterMove(p); this.leadCheck(p, before);
+    } else {
+      p.combo = 0; p.attack_ready = false; p.stun_until = now + RULES.STUN_WRONG;
+      this.ev(r.id, 'banana', `🍌 [${p.nickname}]님이 바나나 껍질을 밟고 3초간 미끄러집니다!`, p.id);
+    }
+    if (!finished && p.answered_count % 3 === 0 && !p.gift_pending) {
+      if (Math.random() < { top: .15, mid: .25, bottom: .4 }[this.tier(p)]) p.gift_pending = true;
+    }
+    this.touch(p);
+    return { ok: true, correct, correct_index: ans, distance: p.distance, combo: p.combo, has_shield: p.has_shield, stun_until: p.stun_until,
+      current_q: p.current_q, attack_ready: p.attack_ready, attack_targets: p.attack_ready ? this.targets(p) : [], gift: p.gift_pending,
+      finished: !!p.finished_at, rank: this.rankOf(p), server_now: now };
+  }
+  async useAttack(pid, tok, tid) {
+    const p = this.auth(pid, tok), r = this.rooms[p.room_id], now = Date.now();
+    if (!p.attack_ready) return { ok: false, reason: 'no_attack' };
+    if (r.status !== 'racing') return { ok: false, reason: 'race_over' };
+    const t = this.players[tid];
+    if (!t || t.room_id !== p.room_id || t.id === p.id || t.finished_at) return { ok: false, reason: 'bad_target' };
+    p.attack_ready = false; this.touch(p);
+    if (t.has_shield) {
+      t.has_shield = false; this.touch(t);
+      this.ev(r.id, 'shield', `🛡️ [${t.nickname}]님이 실드로 [${p.nickname}]님의 물파리 공격을 막아냈습니다!`, p.id, t.id);
+      return { ok: true, blocked: true, target_nickname: t.nickname };
+    }
+    t.distance = Math.max(0, t.distance - RULES.WATER); t.stun_until = Math.max(t.stun_until || now, now + RULES.STUN_WATER); this.touch(t);
+    this.ev(r.id, 'attack', `💧 [${p.nickname}]님이 3콤보 달성! 앞선 [${t.nickname}]님의 카트를 뿅! 쏘아 맞혔습니다!`, p.id, t.id);
+    return { ok: true, blocked: false, target_nickname: t.nickname };
+  }
+  async openGift(pid, tok) {
+    const p = this.auth(pid, tok), r = this.rooms[p.room_id], now = Date.now();
+    if (!p.gift_pending) return { ok: false, reason: 'no_gift' };
+    p.gift_pending = false;
+    if (r.status !== 'racing' || p.finished_at) { this.touch(p); return { ok: false, reason: 'race_over' }; }
+    const allow = r.settings.allow_attack !== false, wb = this.tier(p) === 'bottom' ? 60 : 30;
+    const x = Math.random() * (wb + 25 + (allow ? 45 : 0));
+    let kind = x < wb ? 'boost' : x < wb + 25 ? 'shield' : x < wb + 50 ? 'banana' : 'popcorn';
+    let t = null, trank = 0, blocked = false;
+    if (kind === 'banana') {
+      t = this.roomPs(r.id).filter(o => o.id !== p.id && !o.finished_at && o.distance > p.distance).sort((a, b) => a.distance - b.distance)[0];
+      if (!t) kind = 'shield';
+    } else if (kind === 'popcorn') {
+      const top = this.ranked(r.id).slice(0, 3).filter(o => o.id !== p.id && !o.finished_at);
+      t = top[Math.floor(Math.random() * top.length)];
+      if (!t) kind = 'shield'; else trank = this.rankOf(t);
+    }
+    if (kind === 'boost') {
+      const before = this.leader(r.id);
+      p.distance += RULES.GOLD;
+      this.ev(r.id, 'gift', `🎁 [${p.nickname}]님이 선물 상자에서 황금 부스터(+150m)를 뽑았습니다! 대역전!`, p.id);
+      this.afterMove(p); this.leadCheck(p, before);
+    } else if (kind === 'shield') {
+      p.has_shield = true;
+      this.ev(r.id, 'gift', `🎁 [${p.nickname}]님이 선물 상자에서 방어막 실드를 얻었습니다!`, p.id);
+    } else if (t.has_shield) {
+      blocked = true; t.has_shield = false; this.touch(t);
+      this.ev(r.id, 'shield', `🛡️ [${t.nickname}]님이 실드로 [${p.nickname}]님의 ${kind === 'banana' ? '바나나' : '팝콘'} 공격을 막아냈습니다!`, p.id, t.id);
+    } else if (kind === 'banana') {
+      t.stun_until = Math.max(t.stun_until || now, now + RULES.STUN_BANANA); this.touch(t);
+      this.ev(r.id, 'banana', `🍌 [${p.nickname}]님이 [${t.nickname}]님 앞에 바나나를 던졌습니다!`, p.id, t.id);
+    } else {
+      t.distance = Math.max(0, t.distance - RULES.POPCORN); this.touch(t);
+      this.ev(r.id, 'popcorn', `🍿 [${p.nickname}]님이 날린 팝콘 과자가 ${trank}등 [${t.nickname}]님의 카트를 강타했습니다!`, p.id, t.id);
+    }
+    this.touch(p);
+    return { ok: true, kind, blocked, target_nickname: t ? t.nickname : null, distance: p.distance, has_shield: p.has_shield, finished: !!p.finished_at };
+  }
+  async rankSummary(pid, tok) {
+    const p = this.auth(pid, tok), r = this.rooms[p.room_id], list = this.ranked(r.id), i = list.findIndex(x => x.id === p.id);
+    return { ok: true, status: r.status, started_at: r.started_at, server_now: Date.now(), settings: r.settings, total: list.length, rank: i + 1,
+      top3: list.slice(0, 3).map(x => this.pub(x)), ahead: this.pub(list[i - 1]), behind: this.pub(list[i + 1]),
+      me: { ...this.pub(p), combo: p.combo, has_shield: p.has_shield, stun_until: p.stun_until, attack_ready: p.attack_ready, gift_pending: p.gift_pending,
+        current_q: p.current_q, correct_count: p.correct_count, answered_count: p.answered_count },
+      attack_targets: p.attack_ready ? this.targets(p) : [] };
+  }
+}
+
+/* 데모 호스트: 같은 브라우저의 학생 화면(iframe / 새 탭)과 메시지로 통신 */
+const DEMO_METHODS = ['getRoomByCode', 'joinRoom', 'submitAnswer', 'useAttack', 'openGift', 'rankSummary'];
+function startDemoHost(server) {
+  const sources = new Set(); let bc = null;
+  const handle = async (d, reply) => {
+    if (!d || d.kqr !== 'rpc' || !DEMO_METHODS.includes(d.method)) return;
+    try { reply({ kqr: 'res', id: d.id, result: await server[d.method](...d.args) }); }
+    catch (e) { reply({ kqr: 'res', id: d.id, error: e.message }); }
+  };
+  window.addEventListener('message', e => { if (e.data?.kqr === 'rpc') { sources.add(e.source); handle(e.data, m => e.source.postMessage(m, '*')); } });
+  try { bc = new BroadcastChannel('kqr-demo'); bc.onmessage = e => handle(e.data, m => bc.postMessage(m)); } catch {}
+  server.on((k, d) => {
+    if (k === 'event' && d.target_player_id) {
+      const m = { kqr: 'ev', ev: d };
+      sources.forEach(s => { try { s.postMessage(m, '*'); } catch {} });
+      try { bc?.postMessage(m); } catch {}
+    }
+  });
+}
+class LocalClient {
+  constructor() {
+    this.pending = {}; this.evCbs = new Set(); this.embedded = window.parent !== window;
+    const onMsg = d => {
+      if (!d || !d.kqr) return;
+      if (d.kqr === 'res' && this.pending[d.id]) { const p = this.pending[d.id]; delete this.pending[d.id]; d.error ? p.rej(new Error(d.error)) : p.res(d.result); }
+      else if (d.kqr === 'ev') this.evCbs.forEach(cb => cb(d.ev));
+    };
+    if (this.embedded) window.addEventListener('message', e => onMsg(e.data));
+    else { try { this.bc = new BroadcastChannel('kqr-demo'); this.bc.onmessage = e => onMsg(e.data); } catch {} }
+  }
+  call(method, ...args) {
+    return new Promise((res, rej) => {
+      const id = uid(); this.pending[id] = { res, rej };
+      const msg = { kqr: 'rpc', id, method, args };
+      if (this.embedded) parent.postMessage(msg, '*'); else if (this.bc) this.bc.postMessage(msg);
+      setTimeout(() => { if (this.pending[id]) { delete this.pending[id]; rej(new Error('데모 호스트(선생님 화면)와 연결되지 않았어요. 선생님 화면 탭이 열려 있는지 확인하세요.')); } }, 6000);
+    });
+  }
+  getRoomByCode(c) { return this.call('getRoomByCode', c); }
+  joinRoom(c, n, k) { return this.call('joinRoom', c, n, k); }
+  submitAnswer(...a) { return this.call('submitAnswer', ...a); }
+  useAttack(...a) { return this.call('useAttack', ...a); }
+  openGift(...a) { return this.call('openGift', ...a); }
+  rankSummary(...a) { return this.call('rankSummary', ...a); }
+  subscribeMyEvents(pid, cb) { const f = ev => { if (ev.target_player_id === pid) cb(ev); }; this.evCbs.add(f); return () => this.evCbs.delete(f); }
+}
+
+/* =====================================================================
+   3. Supabase 백엔드
+   ===================================================================== */
+class SupaBackend {
+  constructor(url, key) {
+    if (!window.supabase?.createClient) throw new Error('Supabase 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');
+    this.sb = window.supabase.createClient(url, key, { auth: { persistSession: false }, realtime: { params: { eventsPerSecond: 30 } } });
+  }
+  async rpc(fn, args) { const { data, error } = await this.sb.rpc(fn, args); if (error) throw new Error(error.message); return data; }
+  createRoom(s, q, a) { return this.rpc('create_room', { p_settings: s, p_questions: q, p_answers: a }); }
+  startRace(r, t) { return this.rpc('start_race', { p_room_id: r, p_host_token: t }); }
+  endRace(r, t) { return this.rpc('end_race', { p_room_id: r, p_host_token: t }); }
+  async getRoom(r) { const { data, error } = await this.sb.from('rooms').select('id,room_code,status,started_at').eq('id', r).single(); if (error) throw error; return data; }
+  async listPlayers(r) {
+    const { data, error } = await this.sb.from('players')
+      .select('id,room_id,nickname,kart_type,distance,combo,correct_count,answered_count,has_shield,stun_until,finished_at,created_at').eq('room_id', r);
+    if (error) throw error; return data;
+  }
+  async recentEvents(r) {
+    const { data, error } = await this.sb.from('race_events').select('*').eq('room_id', r).order('id', { ascending: false }).limit(30);
+    if (error) throw error; return data;
+  }
+  subscribe(r, h) {
+    const ch = this.sb.channel('room-' + r)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'players', filter: `room_id=eq.${r}` }, pl => pl.new?.id && h.onPlayer?.(pl.new))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'race_events', filter: `room_id=eq.${r}` }, pl => h.onEvent?.(pl.new))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${r}` }, pl => h.onRoom?.(pl.new))
+      .subscribe();
+    return () => this.sb.removeChannel(ch);
+  }
+  async getRoomByCode(code) {
+    const { data, error } = await this.sb.from('rooms').select('id,room_code,status,settings,questions,started_at').eq('room_code', String(code).trim()).maybeSingle();
+    if (error) throw error; return data;
+  }
+  joinRoom(code, nick, kart) { return this.rpc('join_room', { p_code: String(code), p_nickname: nick, p_kart: kart }); }
+  submitAnswer(pid, tok, q, s) { return this.rpc('submit_answer', { p_player_id: pid, p_token: tok, p_question_idx: q, p_selected: s }); }
+  useAttack(pid, tok, t) { return this.rpc('use_attack', { p_player_id: pid, p_token: tok, p_target_id: t }); }
+  openGift(pid, tok) { return this.rpc('open_gift', { p_player_id: pid, p_token: tok }); }
+  rankSummary(pid, tok) { return this.rpc('get_my_rank_summary', { p_player_id: pid, p_token: tok }); }
+  subscribeMyEvents(pid, cb) {
+    const ch = this.sb.channel('me-' + pid)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'race_events', filter: `target_player_id=eq.${pid}` }, pl => cb(pl.new))
+      .subscribe();
+    return () => this.sb.removeChannel(ch);
+  }
+}
+function supaApi() { const c = getCfg(); return new SupaBackend(c.supabaseUrl, c.supabaseKey); }
+
+/* =====================================================================
+   4. 학습 자료 읽기 + Gemini 문제 생성
+   ===================================================================== */
+async function readMaterial(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.pdf')) {
+    if (file.size > 18 * 1024 * 1024) throw new Error('PDF가 너무 커요 (18MB 이하). 필요한 부분만 텍스트로 붙여넣어 주세요.');
+    const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(file); });
+    return { kind: 'pdf', b64, label: file.name };
+  }
+  if (name.endsWith('.docx')) {
+    if (!window.mammoth) throw new Error('DOCX 읽기 도구(mammoth)를 불러오지 못했어요. 인터넷 연결을 확인하거나 텍스트로 붙여넣어 주세요.');
+    const { value } = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+    return { kind: 'text', text: value, label: file.name };
+  }
+  if (name.endsWith('.hwpx')) {
+    if (!window.JSZip) throw new Error('HWPX 읽기 도구(JSZip)를 불러오지 못했어요. 텍스트로 붙여넣어 주세요.');
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const secs = Object.keys(zip.files).filter(f => /^Contents\/section\d+\.xml$/i.test(f))
+      .sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0]));
+    if (!secs.length) throw new Error('HWPX 안에서 본문을 찾지 못했어요.');
+    let out = '';
+    for (const s of secs) {
+      const doc = new DOMParser().parseFromString(await zip.file(s).async('string'), 'application/xml');
+      let lastP = null;
+      for (const t of doc.getElementsByTagNameNS('*', 't')) {
+        let p = t.parentNode; while (p && p.localName !== 'p') p = p.parentNode;
+        if (p !== lastP) { out += '\n'; lastP = p; }
+        out += t.textContent;
+      }
+      out += '\n';
+    }
+    return { kind: 'text', text: out.replace(/\n{3,}/g, '\n\n').trim(), label: file.name };
+  }
+  if (name.endsWith('.txt') || name.endsWith('.md')) return { kind: 'text', text: await file.text(), label: file.name };
+  if (name.endsWith('.hwp')) throw new Error('구형 .hwp 파일은 브라우저에서 읽을 수 없어요. 한글에서 본문을 전체 복사(Ctrl+A → Ctrl+C)해 [텍스트 붙여넣기] 탭에 붙여넣어 주세요. (또는 .hwpx로 다른 이름 저장)');
+  throw new Error('지원하지 않는 파일 형식이에요 (PDF, DOCX, HWPX, TXT).');
+}
+
+const GRADE_GUIDE = {
+  low: '초등 1~2학년: 1~2문장의 짧고 쉬운 구어체 질문. 한자어와 어려운 낱말은 최대한 쉬운 말로 바꿔. 보기도 짧고 직관적으로.',
+  mid: '초등 3~4학년: 교과서 핵심 개념어를 포함해도 좋아. 원인과 결과, 개념 확인이 명확한 질문.',
+  high: '초등 5~6학년: 자료 속 세부 정보 비교, 사례 적용, 간단한 추론이 필요한 문항을 포함해.'
+};
+const DIFF_GUIDE = {
+  low: '하: 자료에 명시된 핵심 낱말이나 사실을 그대로 확인하는 기초 문항.',
+  mid: '중: 핵심 개념의 뜻과 예시를 연결하거나 옳고 그름을 가리는 표준 문항.',
+  high: '상: 두 가지 이상의 개념을 비교하거나 자료 내용을 바탕으로 상황을 추론하는 심화 문항.'
+};
+async function generateQuestions(material, s, count) {
+  const cfg = getCfg();
+  if (!cfg.geminiKey) throw new Error('NO_KEY');
+  const band = s.grade <= 2 ? 'low' : s.grade <= 4 ? 'mid' : 'high';
+  const prompt = `너는 한국 초등학교 교사를 돕는 퀴즈 출제 전문가야.
+위 [학습 자료]의 내용만 근거로 초등학교 ${s.grade}학년 학생이 풀 4지선다 퀴즈를 정확히 ${count}개 만들어.
+
+[학년 기준] ${GRADE_GUIDE[band]}
+[난이도 기준] ${DIFF_GUIDE[s.difficulty]}
+
+[규칙]
+- 모든 문항은 자료에 근거해야 하며 자료에 없는 사실을 지어내지 마.
+- 보기는 정확히 4개, 정답은 정확히 1개. 오답은 그럴듯하되 정답과 분명히 구별되게.
+- '모두 정답', '정답 없음', '①과 ②' 같은 보기는 쓰지 마. 보기 앞에 번호를 붙이지 마.
+- 질문은 휴대폰 화면에서 읽기 쉽게 80자 이내, 보기는 되도록 25자 이내.
+- 자료 전체를 고르게 다루고 같은 내용을 반복해서 묻지 마. 자료가 짧으면 같은 내용을 다른 각도로 물어도 돼.
+- answer_index는 정답 보기의 위치(0~3). explanation은 정답 이유를 한 문장으로.
+- 모든 내용은 한국어로.`;
+  const parts = material.kind === 'pdf'
+    ? [{ inline_data: { mime_type: 'application/pdf', data: material.b64 } }, { text: '[학습 자료]는 첨부한 PDF야.\n\n' + prompt }]
+    : [{ text: '[학습 자료]\n' + material.text.slice(0, 30000) + '\n\n' + prompt }];
+  const body = {
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      temperature: 0.7, responseMimeType: 'application/json',
+      responseSchema: { type: 'OBJECT', properties: { questions: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+        question: { type: 'STRING' }, options: { type: 'ARRAY', items: { type: 'STRING' } },
+        answer_index: { type: 'INTEGER' }, explanation: { type: 'STRING' } }, required: ['question', 'options', 'answer_index'] } } }, required: ['questions'] }
+    }
+  };
+  const models = [...new Set([cfg.geminiModel || DEFAULT_MODEL, ...FALLBACK_MODELS])];
+  let lastErr;
+  for (const model of models) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.geminiKey }, body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      lastErr = new Error(data?.error?.message || ('Gemini 오류 ' + res.status));
+      if (res.status === 404) continue;            // 모델 이름이 바뀐 경우 다음 모델로
+      if (res.status === 400 && /API key/i.test(lastErr.message)) throw new Error('Gemini API 키가 올바르지 않아요. ⚙️ 연결 설정을 확인해 주세요.');
+      throw lastErr;
+    }
+    const txt = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+    let parsed; try { parsed = JSON.parse(txt); } catch { throw new Error('AI 응답을 해석하지 못했어요. 다시 시도해 주세요.'); }
+    const qs = (parsed.questions || []).map(cleanQ).filter(Boolean);
+    if (!qs.length) throw new Error('문제를 만들지 못했어요. 자료 내용이 충분한지 확인해 주세요.');
+    return qs.map(balanceQ);
+  }
+  throw lastErr || new Error('Gemini 호출 실패');
+}
+function cleanQ(q) {
+  if (!q || typeof q.question !== 'string' || !Array.isArray(q.options)) return null;
+  const opts = q.options.map(o => String(o).replace(/^\s*(?:[①②③④]|[1-4][.)])\s*/, '').trim()).filter(Boolean).slice(0, 4);
+  const a = Number(q.answer_index);
+  if (opts.length !== 4 || !(a >= 0 && a <= 3)) return null;
+  return { question: q.question.trim(), options: opts, answer: a, explanation: (q.explanation || '').trim() };
+}
+function balanceQ(q) { // AI가 정답을 특정 번호에 몰아두는 경향을 섞어서 보정
+  const order = shuffle([0, 1, 2, 3]);
+  return { ...q, options: order.map(i => q.options[i]), answer: order.indexOf(q.answer) };
+}
+const SAMPLE_QS = [
+  ['씨가 싹 트는 데 꼭 필요한 조건은 무엇일까요?', ['알맞은 양의 물과 온도', '많은 양의 비료', '강한 바람', '깜깜한 어둠과 소금'], 0],
+  ['강낭콩 씨가 싹 틀 때 가장 먼저 나오는 것은?', ['뿌리', '꽃', '열매', '본잎'], 0],
+  ['강낭콩의 떡잎은 몇 장일까요?', ['1장', '2장', '3장', '4장'], 1],
+  ['식물의 한살이 순서로 알맞은 것은?', ['씨→싹→꽃→열매', '꽃→씨→열매→싹', '싹→열매→씨→꽃', '열매→꽃→싹→씨'], 0],
+  ['꽃이 지고 난 자리에 생기는 것은?', ['열매', '뿌리', '떡잎', '줄기'], 0],
+  ['한해살이 식물이 아닌 것은?', ['벼', '강낭콩', '옥수수', '사과나무'], 3],
+  ['여러해살이 식물의 특징으로 알맞은 것은?', ['여러 해 동안 살며 꽃과 열매를 맺는다', '한 해만 살고 죽는다', '씨를 만들지 않는다', '잎이 전혀 없다'], 0],
+  ['식물의 잎이 하는 일로 알맞은 것은?', ['햇빛을 받아 양분을 만든다', '땅속의 물을 빨아들인다', '씨를 퍼뜨린다', '꽃가루를 만든다'], 0],
+  ['뿌리가 하는 일로 알맞은 것은?', ['물을 흡수하고 식물을 지탱한다', '꽃을 피운다', '열매를 맺는다', '햇빛을 모은다'], 0],
+  ['물과 양분이 이동하는 통로 역할을 하는 곳은?', ['줄기', '꽃잎', '열매껍질', '떡잎'], 0],
+  ['씨를 심을 때 알맞은 깊이는?', ['씨 크기의 2~3배', '씨 크기의 20배', '땅 위에 그냥 둔다', '최대한 깊이'], 0],
+  ['강낭콩 씨를 물에 불리면 어떻게 될까요?', ['씨가 부풀어 커진다', '씨가 작아진다', '씨 색이 파랗게 변한다', '아무 변화가 없다'], 0],
+  ['떡잎이 하는 일로 알맞은 것은?', ['어린 싹이 자랄 양분을 준다', '꽃가루를 옮긴다', '뿌리를 보호한다', '열매를 만든다'], 0],
+  ['식물이 자라는 데 필요한 것이 아닌 것은?', ['물', '빛', '알맞은 온도', '소금물'], 3],
+  ['열매 안에 들어 있는 것은?', ['씨', '뿌리', '줄기', '떡잎만'], 0]
+].map(([question, options, answer]) => balanceQ({ question, options, answer, explanation: '' }));
+
+/* =====================================================================
+   5. 교사 화면
+   ===================================================================== */
+const T = {
+  settings: Object.assign({ grade: 3, difficulty: 'mid', mode: 'questions', target_questions: 15, time_limit: 180, allow_attack: true }, lsGet('kqr-settings', {})),
+  tab: 'file', material: null, pasteText: '', questions: [], api: null, demo: false,
+  room: null, hostToken: null, players: new Map(), events: [], fx: new Map(), unsub: null, intervals: [], phase: 'setup',
+  offset: 0, ending: false, laneEls: new Map(), bots: null, renderQueued: false, demoHostStarted: false
+};
+function clearTimers() { T.intervals.forEach(clearInterval); T.intervals = []; }
+function saveSettings() { lsSet('kqr-settings', T.settings); }
+const qCountFor = s => s.mode === 'questions' ? s.target_questions : TIME_Q[s.time_limit];
+
+function renderHome() {
+  T.phase = 'home'; clearTimers(); removePhone();
+  app.innerHTML = `<div class="home">
+    <div><div class="logo-big">🏁 카트 퀴즈 레이서</div>
+    <p class="sub">수업 자료만 넣으면 AI가 퀴즈를 만들고, 정답을 맞힐 때마다 카트가 질주해요!</p></div>
+    <div class="home-btns">
+      <button class="hb-t" id="goT">👩‍🏫 선생님<small>문제 만들고 방 열기</small></button>
+      <button class="hb-s" id="goS">🧒 학생<small>PIN 번호로 입장</small></button>
+    </div>
+    <div class="home-road"></div>
+  </div>`;
+  $('.home-road').innerHTML = ['🐯', '🐰', '🐸'].map((k, i) =>
+    kartHTML(k, k + i, 'boosting', `animation-delay:${i * -2}s`)).join('');
+  $('#goT').onclick = renderSetup;
+  $('#goS').onclick = () => { history.replaceState(null, '', location.pathname + location.search + location.hash); studentMain(''); };
+}
+
+function connBadge() {
+  const c = getCfg();
+  return `<span class="conn">🤖 Gemini ${c.geminiKey ? '✅' : '❌'} · ⚡ Supabase ${hasSupa() ? '✅' : '— (데모만 가능)'}</span>`;
+}
+
+function renderSetup() {
+  T.phase = 'setup'; clearTimers(); removePhone();
+  const s = T.settings;
+  const chip = (k, v, label) => `<button class="chip ${s[k] === v ? 'on' : ''}" data-k="${k}" data-v="${v}">${label}</button>`;
+  app.innerHTML = `<div class="t-wrap">
+    <header class="topbar"><div class="logo">🏁 카트 퀴즈 레이서</div><div class="sp"></div>${connBadge()}
+      <button class="btn ghost" id="cfgBtn">⚙️ 연결 설정</button><button class="btn ghost" id="homeBtn">🏠</button></header>
+    <section class="panel">
+      <h2>1. 수업 · 게임 설정</h2>
+      <div class="opt-row"><label>대상 학년</label><div class="chips">${[1, 2, 3, 4, 5, 6].map(g => chip('grade', g, g + '학년')).join('')}</div></div>
+      <div class="opt-row"><label>문항 난이도</label><div class="chips">${chip('difficulty', 'low', '하')}${chip('difficulty', 'mid', '중')}${chip('difficulty', 'high', '상')}</div></div>
+      <div class="opt-row"><label>종료 기준</label><div class="chips">${chip('mode', 'questions', '🏁 문항 수 (결승선)')}${chip('mode', 'time', '⏱ 시간')}</div>
+        ${s.mode === 'questions'
+          ? `<input class="numin" id="tq" type="number" min="5" max="50" value="${s.target_questions}"> <span class="muted">문항 → 결승선 <b id="tqd">${fmt(s.target_questions * 100)}</b>m</span>`
+          : `<div class="chips">${[[60, '1분'], [180, '3분'], [300, '5분'], [600, '10분']].map(([v, l]) => chip('time_limit', v, l)).join('')}</div><span class="muted">문항 ${TIME_Q[s.time_limit]}개 생성 · 다 풀면 자동 순환</span>`}
+      </div>
+      <div class="opt-row"><label>공격 아이템</label><label class="switch"><input type="checkbox" id="atk" ${s.allow_attack ? 'checked' : ''}><span></span></label>
+        <span class="muted">${s.allow_attack ? '🍌 바나나 · 🍿 팝콘 · 💧 물파리 허용' : '부스터와 실드만 등장 (평화 모드)'}</span></div>
+    </section>
+    <section class="panel">
+      <h2>2. 학습 자료 넣기</h2>
+      <div class="tabs"><button class="tab ${T.tab === 'file' ? 'on' : ''}" data-tab="file">📄 파일 올리기</button><button class="tab ${T.tab === 'paste' ? 'on' : ''}" data-tab="paste">📋 텍스트 붙여넣기</button></div>
+      ${T.tab === 'file' ? `<div class="drop" id="drop"><div class="big">📂</div><div><b>PDF · DOCX · HWPX</b> 파일을 끌어다 놓거나 클릭해서 선택하세요</div>
+          <div class="muted" style="margin-top:6px;font-size:.9rem">구형 .hwp · 구글 독스는 [텍스트 붙여넣기] 탭을 이용하세요</div>
+          ${T.material?.label ? `<div class="fname">✅ ${esc(T.material.label)}${T.material.kind === 'text' ? ` (${fmt(T.material.text.length)}자)` : ''}</div>` : ''}
+          <input type="file" id="fileIn" accept=".pdf,.docx,.hwpx,.txt,.md,.hwp" hidden></div>`
+        : `<textarea class="paste" id="paste" maxlength="30000" placeholder="한글(.hwp), 구글 독스, 웹페이지 등에서 본문을 전체 복사(Ctrl+A → Ctrl+C)해서 여기에 붙여넣으세요.">${esc(T.pasteText)}</textarea>
+          <div class="counter"><span id="pc">${fmt(T.pasteText.length)}</span> / 30,000자</div>`}
+      <div class="gen-row"><button class="btn big primary" id="genBtn">✨ AI 문제 생성하기 (${qCountFor(s)}문항)</button>
+        <button class="btn ghost" id="sampleBtn">🌱 샘플 문제로 바로 체험</button><span id="genStatus"></span></div>
+    </section>
+  </div>`;
+  $$('.chip').forEach(b => b.onclick = () => {
+    const k = b.dataset.k, v = b.dataset.v; T.settings[k] = ['grade', 'time_limit'].includes(k) ? Number(v) : v; saveSettings(); renderSetup();
+  });
+  const tq = $('#tq');
+  if (tq) tq.oninput = () => { const n = Math.max(5, Math.min(50, parseInt(tq.value) || 15)); T.settings.target_questions = n; $('#tqd').textContent = fmt(n * 100); $('#genBtn').textContent = `✨ AI 문제 생성하기 (${n}문항)`; saveSettings(); };
+  if (tq) tq.onchange = () => { tq.value = T.settings.target_questions; };
+  $('#atk').onchange = e => { T.settings.allow_attack = e.target.checked; saveSettings(); renderSetup(); };
+  $$('.tab').forEach(b => b.onclick = () => { T.tab = b.dataset.tab; renderSetup(); });
+  $('#cfgBtn').onclick = () => openCfg();
+  $('#homeBtn').onclick = renderHome;
+  const drop = $('#drop');
+  if (drop) {
+    const fi = $('#fileIn');
+    drop.onclick = () => fi.click();
+    fi.onchange = () => fi.files[0] && loadFile(fi.files[0]);
+    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]); };
+  }
+  const pa = $('#paste');
+  if (pa) pa.oninput = () => { T.pasteText = pa.value; $('#pc').textContent = fmt(pa.value.length); };
+  $('#genBtn').onclick = doGenerate;
+  $('#sampleBtn').onclick = () => { T.questions = SAMPLE_QS.slice(0, Math.min(SAMPLE_QS.length, qCountFor(T.settings))).map(q => ({ ...q, options: [...q.options] })); renderReview(); };
+}
+async function loadFile(f) {
+  const st = $('#genStatus');
+  st.innerHTML = '<span class="spinner"></span> 파일 읽는 중…';
+  try {
+    T.material = await readMaterial(f);
+    if (T.material.kind === 'text' && T.material.text.trim().length < 30) throw new Error('파일에서 읽은 글자가 너무 적어요. 텍스트로 붙여넣어 주세요.');
+    renderSetup(); toast('📄 자료를 불러왔어요!', 'ok');
+  } catch (e) { T.material = null; st.innerHTML = `<span class="err-box">${esc(errMsg(e))}</span>`; }
+}
+async function doGenerate() {
+  const st = $('#genStatus'), btn = $('#genBtn');
+  let material = null;
+  if (T.tab === 'paste') {
+    if (T.pasteText.trim().length < 30) { st.innerHTML = '<span class="err-box">붙여넣은 내용이 너무 짧아요.</span>'; return; }
+    material = { kind: 'text', text: T.pasteText };
+  } else {
+    if (!T.material) { st.innerHTML = '<span class="err-box">먼저 학습 자료 파일을 올려 주세요.</span>'; return; }
+    material = T.material;
+  }
+  if (!getCfg().geminiKey) { openCfg('AI 문제 생성을 위해 Gemini API 키를 입력해 주세요.'); return; }
+  btn.disabled = true;
+  const count = qCountFor(T.settings);
+  const t0 = Date.now();
+  const tick = setInterval(() => { st.innerHTML = `<span class="spinner"></span> AI가 ${count}문항을 만드는 중… ${Math.floor((Date.now() - t0) / 1000)}초`; }, 300);
+  try {
+    T.questions = await generateQuestions(material, T.settings, count);
+    clearInterval(tick); toast(`✨ ${T.questions.length}문항이 만들어졌어요!`, 'ok'); renderReview();
+  } catch (e) {
+    clearInterval(tick); btn.disabled = false;
+    st.innerHTML = `<span class="err-box">${esc(e.message === 'NO_KEY' ? 'Gemini API 키가 필요해요.' : errMsg(e))}</span>`;
+  }
+}
+
+function openCfg(note = '') {
+  const c = getCfg();
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal">
+    <h2>⚙️ 연결 설정</h2>
+    ${note ? `<div class="err-box" style="margin-bottom:8px">${esc(note)}</div>` : ''}
+    <p class="note">입력한 정보는 이 브라우저에만 저장돼요. (학생 기기에는 Gemini 키가 전달되지 않아요)</p>
+    <h3>🤖 Gemini — AI 문제 생성</h3>
+    <label>API 키 (aistudio.google.com 에서 무료 발급)</label><input id="cGem" type="password" value="${esc(c.geminiKey || '')}" placeholder="AIza...">
+    <label>모델 이름</label><input id="cModel" value="${esc(c.geminiModel || DEFAULT_MODEL)}">
+    <h3>⚡ Supabase — 교실 실시간 대전</h3>
+    ${c.hard ? '<p class="note">✅ 이 파일에 Supabase 주소가 고정되어 있어요.</p>' : `
+    <label>Project URL</label><input id="cUrl" value="${esc(c.supabaseUrl || '')}" placeholder="https://xxxx.supabase.co">
+    <label>anon (public) key</label><input id="cKey" value="${esc(c.supabaseKey || '')}" placeholder="eyJ... 또는 sb_publishable_...">`}
+    <p class="note">Supabase를 비워 두면 <b>데모 모드</b>(이 기기에서 봇들과 연습)로만 방을 열 수 있어요. 설정 방법은 함께 드린 README를 참고하세요.</p>
+    <div class="row"><button class="btn ghost" id="cCancel">취소</button><button class="btn primary" id="cSave">저장</button></div></div>`;
+  document.body.appendChild(bg);
+  $('#cCancel', bg).onclick = () => bg.remove();
+  $('#cSave', bg).onclick = () => {
+    const n = getCfg();
+    n.geminiKey = $('#cGem', bg).value.trim(); n.geminiModel = $('#cModel', bg).value.trim() || DEFAULT_MODEL;
+    if (!n.hard) { n.supabaseUrl = $('#cUrl', bg).value.trim().replace(/\/+$/, ''); n.supabaseKey = $('#cKey', bg).value.trim(); }
+    setCfg(n); bg.remove(); toast('저장했어요!', 'ok');
+    if (T.phase === 'setup') renderSetup(); else if (T.phase === 'review') renderReview();
+  };
+}
+
+/* ---------- 문제 검수 ---------- */
+function renderReview() {
+  T.phase = 'review'; removePhone();
+  const s = T.settings;
+  app.innerHTML = `<div class="t-wrap">
+    <header class="topbar"><div class="logo">📝 문제 검수</div><span class="muted">${s.grade}학년 · 난이도 ${DIFF_LABEL[s.difficulty]} · ${s.mode === 'questions' ? `결승선 ${fmt(s.target_questions * 100)}m` : `${s.time_limit / 60}분 레이스`}</span>
+      <div class="sp"></div>${connBadge()}<button class="btn ghost" id="cfgBtn">⚙️</button></header>
+    <p class="muted">질문 · 보기를 클릭해서 바로 고칠 수 있어요. 초록색 동그라미가 정답이에요.</p>
+    <div class="qlist" id="qlist">
+      ${T.questions.map((q, i) => `<div class="qcard" data-i="${i}">
+        <div class="qhead"><b>Q${i + 1}</b><button class="x" data-del="${i}" title="삭제">🗑️</button></div>
+        <textarea data-f="q">${esc(q.question)}</textarea>
+        ${q.options.map((o, j) => `<label class="opt ${q.answer === j ? 'ans' : ''}"><input type="radio" name="a${i}" data-ans="${j}" ${q.answer === j ? 'checked' : ''}>
+          <span class="num">${j + 1}</span><input type="text" data-opt="${j}" value="${esc(o)}"></label>`).join('')}
+        ${q.explanation ? `<div class="expl">💡 ${esc(q.explanation)}</div>` : ''}
+      </div>`).join('')}
+      <button class="addq" id="addQ">➕ 문항 추가</button>
+    </div>
+  </div>
+  <div class="bottombar"><button class="btn ghost" id="back">← 다시 설정</button><span class="muted"><b id="qcnt">${T.questions.length}</b>문항</span><div class="sp"></div>
+    <button class="btn" id="demoBtn">🤖 데모 레이스 (봇과 연습)</button>
+    <button class="btn big primary" id="mkBtn" ${hasSupa() ? '' : 'title="Supabase를 연결하면 학생들이 휴대폰으로 입장할 수 있어요"'}>🚪 방 만들기${hasSupa() ? '' : ' (Supabase 연결 필요)'}</button></div>`;
+  const list = $('#qlist');
+  list.addEventListener('input', e => {
+    const card = e.target.closest('.qcard'); if (!card) return; const q = T.questions[card.dataset.i];
+    if (e.target.dataset.f === 'q') q.question = e.target.value;
+    if (e.target.dataset.opt != null) q.options[e.target.dataset.opt] = e.target.value;
+  });
+  list.addEventListener('change', e => {
+    if (e.target.dataset.ans == null) return;
+    const card = e.target.closest('.qcard'), q = T.questions[card.dataset.i]; q.answer = Number(e.target.dataset.ans);
+    $$('.opt', card).forEach((o, j) => o.classList.toggle('ans', j === q.answer));
+  });
+  list.addEventListener('click', e => {
+    const d = e.target.closest('[data-del]'); if (!d) return;
+    if (T.questions.length <= 1) return toast('문항이 최소 1개는 있어야 해요.', 'err');
+    T.questions.splice(Number(d.dataset.del), 1); renderReview();
+  });
+  $('#addQ').onclick = () => { T.questions.push({ question: '', options: ['', '', '', ''], answer: 0, explanation: '' }); renderReview(); window.scrollTo(0, document.body.scrollHeight); };
+  $('#back').onclick = renderSetup;
+  $('#cfgBtn').onclick = () => openCfg();
+  $('#demoBtn').onclick = () => createRoom(true);
+  $('#mkBtn').onclick = () => hasSupa() ? createRoom(false) : openCfg('학생들이 휴대폰으로 입장하려면 Supabase 연결이 필요해요. (연습은 [데모 레이스]로 가능)');
+}
+
+async function createRoom(demo) {
+  const bad = T.questions.findIndex(q => !q.question.trim() || q.options.some(o => !String(o).trim()));
+  if (bad >= 0) { toast(`Q${bad + 1}에 비어 있는 칸이 있어요.`, 'err'); return; }
+  const s = { ...T.settings };
+  s.target_distance = s.target_questions * RULES.STEP;
+  const settings = { grade: s.grade, difficulty: s.difficulty, mode: s.mode, time_limit: s.time_limit, target_questions: s.target_questions,
+    target_distance: s.mode === 'questions' ? s.target_distance : null, allow_attack: s.allow_attack };
+  const questions = T.questions.map((q, i) => ({ id: i, question: q.question.trim(), options: q.options.map(o => String(o).trim()) }));
+  const answers = Object.fromEntries(T.questions.map((q, i) => [String(i), q.answer]));
+  try {
+    if (T.unsub) { T.unsub(); T.unsub = null; }
+    T.bots?.stop();
+    if (demo) {
+      if (!T.localServer) { T.localServer = new LocalServer(); startDemoHost(T.localServer); }
+      T.api = T.localServer;
+    } else T.api = supaApi();
+    T.demo = demo;
+    const r = await T.api.createRoom(settings, questions, answers);
+    T.room = { id: r.room_id, code: r.room_code, settings, questions, started_at: null, status: 'waiting' };
+    T.hostToken = r.host_token;
+    T.players = new Map(); T.events = []; T.fx = new Map(); T.laneEls = new Map(); T.ending = false;
+    T.unsub = T.api.subscribe(T.room.id, { onPlayer: onTPlayer, onEvent: onTEvent, onRoom: onTRoom });
+    if (demo) { T.bots = new Bots(T.api, T.room.code); }
+    renderLobby();
+    if (demo) T.bots.add(7);
+  } catch (e) { toast(errMsg(e), 'err', 5000); }
+}
+
+/* ---------- 실시간 데이터 수신 ---------- */
+function normP(p) { return { ...p, stun_until: toMs(p.stun_until), finished_at: toMs(p.finished_at), created_at: toMs(p.created_at) }; }
+function onTPlayer(p) { T.players.set(p.id, { ...(T.players.get(p.id) || {}), ...normP(p) }); queueRender(); }
+function onTEvent(e) {
+  if (T.events.some(x => x.id === e.id)) return;
+  T.events.unshift(e); if (T.events.length > 60) T.events.length = 60;
+  const now = Date.now(), fx = id => { if (!T.fx.has(id)) T.fx.set(id, {}); return T.fx.get(id); };
+  switch (e.event_type) {
+    case 'boost': fx(e.actor_player_id).boost = now + RULES.BOOST_MS; if (T.phase === 'race') Sound.tick(); break;
+    case 'gift': if (e.message.includes('부스터')) fx(e.actor_player_id).boost = now + RULES.BOOST_MS; Sound.gift(); break;
+    case 'banana': if (e.target_player_id) fx(e.target_player_id).hit = { emo: '🍌', until: now + 3000 }; Sound.wrong(); break;
+    case 'popcorn': fx(e.target_player_id).hit = { emo: '🍿', until: now + 3000 }; Sound.pop(); break;
+    case 'attack': fx(e.target_player_id).hit = { emo: '💧', until: now + 2000 }; Sound.hit(); break;
+    case 'finish': Sound.finish(); break;
+    case 'lead': Sound.gift(); break;
+  }
+  queueRender();
+}
+function onTRoom(r) {
+  if (r.status === 'finished' && T.room) { T.room.status = 'finished'; if (T.phase === 'race') setTimeout(goPodium, 1800); }
+}
+function queueRender() {
+  if (T.renderQueued) return; T.renderQueued = true;
+  requestAnimationFrame(() => { T.renderQueued = false; if (T.phase === 'lobby') updateLobby(); else if (T.phase === 'race') updateRace(); });
+}
+function startResync() { // 실시간 메시지 유실 대비 (Supabase 전용, 4초 주기 경량 동기화)
+  if (T.demo) return;
+  T.intervals.push(setInterval(async () => {
+    try {
+      const [ps, room] = await Promise.all([T.api.listPlayers(T.room.id), T.api.getRoom(T.room.id)]);
+      ps.forEach(onTPlayer);
+      if (T.phase === 'race') { (await T.api.recentEvents(T.room.id)).reverse().forEach(onTEvent); }
+      if (room.status === 'finished') onTRoom(room);
+    } catch {}
+  }, 4000));
+}
+
+/* ---------- 대기실 ---------- */
+function joinUrl() {
+  const base = location.href.split('#')[0].split('?')[0];
+  let u = `${base}?join=${T.room.code}`;
+  if (T.demo) return u + '&demo=1';
+  const c = getCfg();
+  if (!c.hard) u += '#c=' + b64e(JSON.stringify({ u: c.supabaseUrl, k: c.supabaseKey }));
+  return u;
+}
+function renderLobby() {
+  T.phase = 'lobby'; clearTimers();
+  const s = T.room.settings, url = joinUrl();
+  const fileWarn = !T.demo && location.protocol === 'file:';
+  app.innerHTML = `<div class="lobby">
+    <div class="panel lobby-left">
+      ${T.demo ? `<div class="join-guide">🤖 <b>데모 모드</b><br><span class="muted">이 컴퓨터 안에서만 동작해요.<br>오른쪽 아래 📱 화면으로 직접 참가해 보세요!</span></div>`
+        : `<div class="join-guide">📱 휴대폰 카메라로 QR을 찍거나<br>아래 PIN을 입력하세요</div>`}
+      <div id="qr"></div>
+      <div class="pin-label">입장 PIN</div><div class="pin">${T.room.code}</div>
+      <div class="url">${esc(url.split('#')[0])}</div>
+      <div style="display:flex;gap:8px"><button class="btn ghost" id="copyBtn">🔗 링크 복사</button><button class="btn ghost" id="cfgBtn">⚙️</button></div>
+      ${fileWarn ? '<div class="err-box" style="font-size:.85rem">⚠️ 지금은 컴퓨터의 파일로 열려 있어서 학생 휴대폰이 접속할 수 없어요. 이 파일을 웹(GitHub Pages·Netlify 등)에 올려서 열어 주세요. (README 참고)</div>' : ''}
+    </div>
+    <div class="panel lobby-right">
+      <div class="lr-head"><h2>🏎️ 입장한 레이서 <span class="cnt" id="pcount">0</span>명</h2><div class="sp"></div>
+        ${T.demo ? '<button class="btn ghost" id="addBot">🤖 봇 추가</button>' : ''}<button class="btn ghost" id="sndBtn">${Sound.on ? '🔊' : '🔇'}</button></div>
+      <div class="pgrid" id="pgrid"><div class="empty">학생들이 입장하면 여기에 카트가 나타나요!</div></div>
+      <div class="lobby-foot">
+        <div class="sum-chips"><span>${s.grade}학년</span><span>난이도 ${DIFF_LABEL[s.difficulty]}</span>
+          <span>${s.mode === 'questions' ? `🏁 결승선 ${fmt(s.target_distance)}m` : `⏱ ${s.time_limit / 60}분`}</span><span>문항 ${T.room.questions.length}개</span>
+          <span>${s.allow_attack ? '⚔️ 공격 아이템 ON' : '🕊️ 공격 아이템 OFF'}</span></div>
+        <button class="btn ghost" id="backBtn">← 문제 검수</button>
+        <button class="btn huge go" id="startBtn">🏁 레이스 시작!</button>
+      </div>
+    </div>
+  </div>`;
+  ensurePhone();
+  const qrEl = $('#qr');
+  if (window.QRCode) { try { new QRCode(qrEl, { text: url, width: 300, height: 300, correctLevel: QRCode.CorrectLevel.L }); } catch { qrEl.textContent = 'QR 생성 실패 — PIN으로 입장하세요'; } }
+  else qrEl.innerHTML = '<div style="padding:20px;font-weight:700">QR 라이브러리를 불러오지 못했어요.<br>PIN으로 입장하세요.</div>';
+  $('#copyBtn').onclick = () => navigator.clipboard?.writeText(url).then(() => toast('링크를 복사했어요!', 'ok'));
+  $('#cfgBtn').onclick = () => openCfg();
+  $('#backBtn').onclick = () => { if (T.unsub) { T.unsub(); T.unsub = null; } T.bots?.stop(); renderReview(); };
+  $('#sndBtn').onclick = e => { e.target.textContent = Sound.toggle() ? '🔊' : '🔇'; };
+  if ($('#addBot')) $('#addBot').onclick = () => T.bots.add(1);
+  $('#startBtn').onclick = startRace;
+  T.api.listPlayers(T.room.id).then(ps => ps.forEach(onTPlayer)).catch(() => {});
+  startResync();
+  updateLobby();
+}
+function updateLobby() {
+  const ps = [...T.players.values()].sort((a, b) => a.created_at - b.created_at);
+  $('#pcount').textContent = ps.length;
+  const grid = $('#pgrid'); if (!grid) return;
+  if (!ps.length) return;
+  if (grid.querySelector('.empty')) grid.innerHTML = '';
+  for (const p of ps) {
+    if (grid.querySelector(`[data-id="${p.id}"]`)) continue;
+    const d = document.createElement('div'); d.className = 'pcell'; d.dataset.id = p.id;
+    d.innerHTML = kartHTML(p.kart_type, p.id, 'idle') + `<div class="nm">${esc(p.nickname)}</div>`;
+    grid.appendChild(d); Sound.pop();
+  }
+}
+function removePhone() { $('#phone')?.remove(); document.body.classList.remove('has-phone', 'phone-min'); }
+function ensurePhone() { // 데모 모드: 화면이 바뀌어도 학생 화면(iframe)이 유지되도록 body 에 따로 붙임
+  if (!T.demo) { removePhone(); return; }
+  const cur = $('#phone'); if (cur && cur.dataset.code === T.room.code) return;
+  removePhone();
+  const src = `${location.pathname}?join=${T.room.code}&demo=1&embed=1`;
+  const d = document.createElement('div'); d.className = 'phone'; d.id = 'phone'; d.dataset.code = T.room.code;
+  d.innerHTML = `<div class="phone-h">📱 학생 화면 체험 <a href="${esc(src)}" target="_blank">새 탭 ↗</a><button id="phMin" style="margin-left:6px">➖</button></div>
+    <iframe src="${esc(src)}" title="학생 화면"></iframe>`;
+  document.body.appendChild(d); document.body.classList.add('has-phone');
+  $('#phMin').onclick = () => { const m = d.classList.toggle('min'); document.body.classList.toggle('phone-min', m); $('#phMin').textContent = m ? '➕' : '➖'; queueRender(); };
+}
+
+async function startRace() {
+  if (!T.players.size) { toast('아직 입장한 학생이 없어요!', 'err'); return; }
+  $('#startBtn').disabled = true;
+  try {
+    const r = await T.api.startRace(T.room.id, T.hostToken);
+    T.offset = (r.server_now || Date.now()) - Date.now();
+    T.room.started_at = toMs(r.started_at); T.room.status = 'racing';
+    Sound.start();
+    renderRace();
+    T.bots?.start();
+  } catch (e) { toast(errMsg(e), 'err'); $('#startBtn').disabled = false; }
+}
+
+/* ---------- 레이스 중계 ---------- */
+function renderRace() {
+  T.phase = 'race'; clearTimers(); T.laneEls = new Map();
+  app.innerHTML = `<div class="race">
+    <header class="race-head"><div class="rh-code">PIN <b>${T.room.code}</b> <span id="rhCnt"></span></div>
+      <div class="rh-main" id="rhMain"></div><div class="rh-fin" id="rhFin"></div>
+      <button class="btn ghost" id="sndBtn">${Sound.on ? '🔊' : '🔇'}</button><button class="btn danger" id="endBtn">⏹ 즉시 레이스 종료</button></header>
+    <section class="track-wrap"><div class="track" id="track"><div class="ruler" id="ruler"></div></div></section>
+    <section class="ticker"><div class="ticker-in"><div class="ticker-title"><span>📢 실시간 중계</span><span class="muted" id="tkInfo"></span></div><div id="tick"></div></div></section>
+  </div>`;
+  ensurePhone();
+  $('#sndBtn').onclick = e => { e.target.textContent = Sound.toggle() ? '🔊' : '🔇'; };
+  $('#endBtn').onclick = () => { if (confirm('지금 레이스를 끝내고 순위를 확정할까요?')) endRace(); };
+  T.intervals.push(setInterval(() => { updateHeader(); updateRace(); }, 500));
+  startResync();
+  updateHeader(); updateRace();
+}
+const serverNowT = () => Date.now() + T.offset;
+function updateHeader() {
+  const s = T.room.settings, ps = [...T.players.values()];
+  const main = $('#rhMain'); if (!main) return;
+  if (s.mode === 'time') {
+    const left = Math.max(0, T.room.started_at + s.time_limit * 1000 - serverNowT());
+    const sec = Math.ceil(left / 1000);
+    main.textContent = `⏱ ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    main.classList.toggle('warn', sec <= 10);
+    if (left <= 0 && !T.ending) endRace();
+    $('#rhFin').textContent = `🏎️ ${ps.length}명 질주 중`;
+  } else {
+    const fin = ps.filter(p => p.finished_at).length;
+    main.textContent = `🏁 결승선 ${fmt(s.target_distance)}m`;
+    $('#rhFin').textContent = `🏆 결승 통과 ${fin} / ${ps.length}명`;
+  }
+}
+function updateRace() {
+  const track = $('#track'); if (!track) return;
+  const s = T.room.settings, now = Date.now();
+  const ranked = [...T.players.values()].sort(rankCmp);
+  const maxD = ranked.reduce((m, p) => Math.max(m, p.distance), 0);
+  const target = s.mode === 'questions' ? s.target_distance : Math.max(1000, Math.ceil((maxD + 200) / 500) * 500);
+  // 눈금
+  const ruler = $('#ruler'), key = String(target);
+  if (ruler.dataset.k !== key) {
+    ruler.dataset.k = key;
+    ruler.innerHTML = [0, .25, .5, .75, 1].map(f => `<span style="left:calc(${f} * (100% - 86px) + ${f === 1 ? 64 : 30}px)">${f === 1 && s.mode === 'questions' ? '🏁 ' : ''}${fmt(target * f)}m</span>`).join('');
+  }
+  const MAXL = 12, vis = ranked.slice(0, MAXL);
+  const H = track.clientHeight, top0 = 28, laneH = Math.min(96, (H - top0 - 4) / Math.max(vis.length, 6));
+  const keep = new Set(vis.map(p => p.id));
+  for (const [id, el] of T.laneEls) if (!keep.has(id)) { el.remove(); T.laneEls.delete(id); }
+  vis.forEach((p, i) => {
+    let el = T.laneEls.get(p.id);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'lane';
+      el.innerHTML = `<div class="rk"></div><div class="road"><div class="racer">${kartHTML(p.kart_type, p.id)}<div class="tag"></div><div class="fx"></div></div></div>`;
+      el.style.top = (top0 + i * laneH) + 'px';
+      track.appendChild(el); T.laneEls.set(p.id, el);
+    }
+    el.className = 'lane' + (i < 3 ? ' r' + (i + 1) : '');
+    el.style.top = (top0 + i * laneH) + 'px'; el.style.height = laneH + 'px'; el.style.setProperty('--lh', laneH + 'px');
+    $('.rk', el).textContent = p.finished_at ? MEDALS[i] || '🏁' : (i + 1);
+    const pct = Math.min(1, p.distance / target);
+    const racer = $('.racer', el);
+    racer.style.left = `calc(${pct} * (100% - 86px))`;
+    racer.classList.toggle('flip', pct > .62);
+    racer.classList.toggle('done', !!p.finished_at);
+    const kart = $('.kart', el), f = T.fx.get(p.id) || {};
+    kart.style.setProperty('--ks', Math.max(.55, Math.min(1.3, laneH / 62)).toFixed(2));
+    kart.classList.toggle('boosting', (f.boost || 0) > now);
+    kart.classList.toggle('spinning', (p.stun_until || 0) > serverNowT());
+    kart.classList.toggle('shielded', !!p.has_shield);
+    $('.tag', el).innerHTML = `${esc(p.nickname)}<small>${fmt(p.distance)}m</small>${p.combo >= 3 ? ` <small>🔥${p.combo}</small>` : ''}`;
+    $('.fx', el).textContent = f.hit && f.hit.until > now ? f.hit.emo : '';
+  });
+  let more = $('.more', track);
+  if (ranked.length > MAXL) { if (!more) { more = document.createElement('div'); more.className = 'more'; track.appendChild(more); } more.textContent = `+ ${ranked.length - MAXL}명 더 달리는 중`; }
+  else if (more) more.remove();
+  // 중계 티커
+  const tick = $('#tick');
+  const key2 = T.events.length ? T.events[0].id + ':' + T.events.length : '0';
+  if (tick.dataset.k !== key2) {
+    tick.dataset.k = key2;
+    const tickerH = tick.parentElement.clientHeight - 40, n = Math.max(3, Math.floor(tickerH / 30));
+    tick.innerHTML = T.events.slice(0, n).map((e, i) => {
+      const d = new Date(toMs(e.created_at));
+      return `<div class="tline t-${e.event_type} ${i < 5 ? 'hot' : ''}"><span class="tm">${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}</span>${esc(e.message)}</div>`;
+    }).join('');
+  }
+}
+async function endRace() {
+  if (T.ending) return; T.ending = true;
+  try { await T.api.endRace(T.room.id, T.hostToken); } catch (e) { toast(errMsg(e), 'err'); }
+  T.room.status = 'finished';
+  setTimeout(goPodium, 1200);
+}
+
+/* ---------- 시상식 ---------- */
+async function goPodium() {
+  if (T.phase === 'podium') return;
+  T.phase = 'podium'; clearTimers(); T.bots?.stop();
+  try { (await T.api.listPlayers(T.room.id)).forEach(p => T.players.set(p.id, normP(p))); } catch {}
+  if (T.unsub) { T.unsub(); T.unsub = null; }
+  const ranked = [...T.players.values()].sort(rankCmp);
+  const tot = ranked.reduce((a, p) => a + (p.answered_count || 0), 0), cor = ranked.reduce((a, p) => a + (p.correct_count || 0), 0);
+  const pod = i => { const p = ranked[i]; if (!p) return '<div class="pod" style="visibility:hidden"></div>';
+    return `<div class="pod p${i + 1}">${kartHTML(p.kart_type, p.id, 'boosting', '--ks:1.6')}
+      <div class="nm">${MEDALS[i]} ${esc(p.nickname)}</div><div class="ds">${fmt(p.distance)}m · 정답 ${p.correct_count}개</div><div class="block">${i + 1}</div></div>`; };
+  app.innerHTML = `<div class="podium-wrap">
+    <h1>🏆 시상식</h1>
+    <div class="podium">${pod(1)}${pod(0)}${pod(2)}</div>
+    <div class="panel report">
+      <div class="sum-chips"><span>👥 참가 ${ranked.length}명</span><span>📝 푼 문제 ${fmt(tot)}개</span><span>✅ 평균 정답률 ${tot ? Math.round(cor / tot * 100) : 0}%</span>
+        <span>🏁 ${T.room.settings.mode === 'questions' ? `완주 ${ranked.filter(p => p.finished_at).length}명` : `${T.room.settings.time_limit / 60}분 레이스`}</span></div>
+      <table class="rtable"><thead><tr><th>순위</th><th>레이서</th><th class="n">거리</th><th class="n">정답 / 푼 문제</th><th>정답률</th></tr></thead><tbody>
+      ${ranked.map((p, i) => { const acc = p.answered_count ? Math.round(p.correct_count / p.answered_count * 100) : 0;
+        return `<tr><td>${MEDALS[i] || i + 1}</td><td>${esc(p.kart_type)} ${esc(p.nickname)}${p.finished_at ? ' 🏁' : ''}</td><td class="n">${fmt(p.distance)}m</td>
+          <td class="n">${p.correct_count} / ${p.answered_count}</td><td><span class="bar"><i style="width:${acc}%"></i></span>${acc}%</td></tr>`; }).join('')}
+      </tbody></table>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+      <button class="btn big primary" id="again">🔁 같은 문제로 새 레이스</button><button class="btn big ghost" id="newSet">📄 새 자료로 만들기</button>
+      <button class="btn big ghost" id="csv">⬇️ 결과 CSV 저장</button></div>
+  </div>`;
+  Sound.finish();
+  for (let i = 0; i < 40; i++) {
+    const c = document.createElement('div'); c.className = 'confetti';
+    c.textContent = ['🎉', '🎊', '⭐', '🏁', '✨'][i % 5];
+    c.style.left = Math.random() * 100 + 'vw'; c.style.animationDuration = 3 + Math.random() * 3 + 's'; c.style.animationDelay = Math.random() * 2 + 's';
+    $('.podium-wrap').appendChild(c);
+  }
+  $('#again').onclick = () => createRoom(T.demo);
+  $('#newSet').onclick = () => { T.material = null; renderSetup(); };
+  $('#csv').onclick = () => {
+    const rows = [['순위', '닉네임', '거리(m)', '정답', '푼 문제', '정답률(%)', '완주']].concat(ranked.map((p, i) =>
+      [i + 1, p.nickname, p.distance, p.correct_count, p.answered_count, p.answered_count ? Math.round(p.correct_count / p.answered_count * 100) : 0, p.finished_at ? 'O' : '']));
+    const blob = new Blob(['﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `카트퀴즈레이서_결과_${T.room.code}.csv`; a.click();
+  };
+}
+
+/* ---------- 데모 봇 ---------- */
+class Bots {
+  constructor(server, code) { this.server = server; this.code = code; this.list = []; this.running = false; this.names = shuffle(['지우', '민수', '서연', '도윤', '하준', '예진', '수빈', '현우', '지민', '서준', '하은', '유나', '시우', '채원']); }
+  async add(n) {
+    for (let i = 0; i < n; i++) {
+      const name = this.names.shift() || '봇' + Math.floor(Math.random() * 999);
+      try {
+        const j = await this.server.joinRoom(this.code, name, KARTS[Math.floor(Math.random() * KARTS.length)]);
+        const b = { pid: j.player_id, tok: j.token, q: j.current_q, acc: .55 + Math.random() * .3, alive: true };
+        this.list.push(b); if (this.running) this.loop(b);
+      } catch {}
+      await sleep(250);
+    }
+  }
+  start() { this.running = true; this.list.forEach(b => this.loop(b, 800 + Math.random() * 2500)); }
+  stop() { this.running = false; this.list.forEach(b => b.alive = false); }
+  loop(b, delay) {
+    setTimeout(async () => {
+      if (!this.running || !b.alive) return;
+      const s = this.server, rid = s.players[b.pid]?.room_id, ans = s.secrets[rid]?.answers[String(b.q)];
+      const sel = Math.random() < b.acc ? ans : (ans + 1 + Math.floor(Math.random() * 3)) % 4;
+      try {
+        const r = await s.submitAnswer(b.pid, b.tok, b.q, sel);
+        if (r.ok) {
+          b.q = r.current_q;
+          if (r.attack_ready && r.attack_targets.length) setTimeout(() => s.useAttack(b.pid, b.tok, r.attack_targets[Math.floor(Math.random() * r.attack_targets.length)].id), 900);
+          if (r.gift) setTimeout(() => s.openGift(b.pid, b.tok), 1400);
+          if (r.finished) b.alive = false;
+        } else if (r.reason === 'stale') b.q = r.current_q;
+        else if (['race_over', 'time_over', 'finished'].includes(r.reason)) b.alive = false;
+        const stunWait = r.stun_until ? Math.max(0, r.stun_until - Date.now()) : 0;
+        this.loop(b, stunWait + 2200 + Math.random() * 4000);
+      } catch { this.loop(b, 3000); }
+    }, delay ?? 3000);
+  }
+}
+
+/* =====================================================================
+   6. 학생 화면
+   ===================================================================== */
+const S = { api: null, demo: false, code: '', room: null, pid: null, tok: null, nick: '', kart: KARTS[0], sum: null, offset: 0, q: null, busy: false,
+  stunUntil: 0, boostUntil: 0, phase: 'join', items: [], modalQ: [], modalOn: false, pollT: null, unsubEv: null, tickT: null, timeOverAt: 0, ansKey: null };
+const sNow = () => Date.now() + S.offset;
+const setOffset = sv => { if (sv) S.offset = sv - Date.now(); };
+const saveKey = () => `kqr-p-${S.demo ? 'demo-' : ''}${S.code}`;
+
+function studentMain(code) {
+  S.demo = params.get('demo') === '1';
+  try {
+    if (S.demo) S.api = new LocalClient();
+    else if (hasSupa()) S.api = supaApi();
+    else { renderSError('접속 정보가 없어요.', '선생님 화면의 QR 코드를 찍어서 다시 들어와 주세요.'); return; }
+  } catch (e) { renderSError('연결할 수 없어요', errMsg(e)); return; }
+  renderPin(code);
+}
+function sWrap(inner, cls = '') { app.innerHTML = `<div class="s-wrap ${cls}">${inner}</div><div class="fxlayer" id="fxl"></div>`; }
+function renderSError(t, m) { sWrap(`<div class="s-center"><div style="font-size:4rem">😵</div><div class="s-title">${esc(t)}</div><p class="muted">${esc(m)}</p></div>`); }
+
+function renderPin(code) {
+  S.phase = 'join';
+  sWrap(`<div class="s-center">
+    <div class="logo-big" style="font-size:2.2rem">🏁 카트 퀴즈 레이서</div>
+    <div class="muted">선생님 화면의 PIN 번호를 입력하세요</div>
+    <input class="pin-in" id="pin" inputmode="numeric" maxlength="6" placeholder="000000" value="${esc(code || '')}">
+    <button class="btn huge primary" id="pinGo">입장하기 ➜</button><div id="perr"></div></div>`);
+  const go = async () => {
+    const c = $('#pin').value.replace(/\D/g, '');
+    if (c.length !== 6) { $('#perr').innerHTML = '<div class="err-box">PIN은 6자리 숫자예요.</div>'; return; }
+    $('#pinGo').disabled = true;
+    try {
+      const room = await S.api.getRoomByCode(c);
+      if (!room) throw new Error('ROOM_NOT_FOUND');
+      S.code = c; S.room = room;
+      const saved = lsGet(saveKey());
+      if (saved && saved.roomId === room.id) {
+        Object.assign(S, { pid: saved.pid, tok: saved.tok, nick: saved.nick, kart: saved.kart, items: saved.items || [] });
+        try { await pollOnce(); afterJoin(); return; } catch { lsDel(saveKey()); }
+      }
+      if (room.status === 'finished') throw new Error('ROOM_FINISHED');
+      renderProfile();
+    } catch (e) { $('#perr').innerHTML = `<div class="err-box">${esc(errMsg(e))}</div>`; $('#pinGo').disabled = false; }
+  };
+  $('#pinGo').onclick = go;
+  $('#pin').onkeydown = e => e.key === 'Enter' && go();
+  if (code && code.length === 6) go();
+}
+function renderProfile() {
+  sWrap(`<div class="s-center">
+    <div class="s-title">레이서 등록</div>
+    <input class="nick-in" id="nick" maxlength="10" placeholder="닉네임 (10자 이내)" value="${esc(S.nick)}">
+    <div class="muted">나의 동물 레이서를 골라요!</div>
+    <div class="kgrid">${KARTS.map(k => `<button class="kopt ${k === S.kart ? 'on' : ''}" data-k="${k}">${kartHTML(k, k)}</button>`).join('')}</div>
+    <button class="btn huge go" id="joinGo">🏁 출발 준비 완료!</button><div id="jerr"></div></div>`);
+  $$('.kopt').forEach(b => b.onclick = () => { S.kart = b.dataset.k; $$('.kopt').forEach(x => x.classList.toggle('on', x === b)); });
+  const go = async () => {
+    const nick = $('#nick').value.trim();
+    if (!nick) { $('#jerr').innerHTML = '<div class="err-box">닉네임을 입력해 주세요.</div>'; return; }
+    $('#joinGo').disabled = true;
+    try {
+      const j = await S.api.joinRoom(S.code, nick, S.kart);
+      Object.assign(S, { pid: j.player_id, tok: j.token, nick, items: [] });
+      lsSet(saveKey(), { roomId: j.room_id, pid: S.pid, tok: S.tok, nick, kart: S.kart, items: [] });
+      await pollOnce(); afterJoin();
+    } catch (e) { $('#jerr').innerHTML = `<div class="err-box">${esc(errMsg(e))}</div>`; $('#joinGo').disabled = false; }
+  };
+  $('#joinGo').onclick = go;
+  $('#nick').onkeydown = e => e.key === 'Enter' && go();
+}
+function saveItems() { const s = lsGet(saveKey()); if (s) { s.items = S.items; lsSet(saveKey(), s); } }
+
+async function pollOnce() {
+  const r = await S.api.rankSummary(S.pid, S.tok);
+  setOffset(r.server_now); S.sum = r;
+  if (S.q == null) S.q = r.me.current_q;
+  S.room.status = r.status; S.room.started_at = r.started_at; S.room.settings = r.settings;
+  return r;
+}
+function afterJoin() {
+  if (!S.unsubEv) S.unsubEv = S.api.subscribeMyEvents(S.pid, onHit);
+  routeByStatus(); schedulePoll();
+}
+function schedulePoll() {
+  clearTimeout(S.pollT);
+  const delay = S.room.status === 'waiting' ? 1500 : 3000;
+  S.pollT = setTimeout(async () => {
+    try { await pollOnce(); routeByStatus(); }
+    catch (e) { if (errMsg(e) === ERR.INVALID_PLAYER) { lsDel(saveKey()); renderSError('입장 정보가 사라졌어요', '다시 PIN으로 입장해 주세요.'); return; } }
+    if (S.phase !== 'result') schedulePoll();
+  }, delay);
+}
+function routeByStatus() {
+  const st = S.room.status, me = S.sum?.me;
+  if (st === 'waiting') { S.phase !== 'wait' ? renderWait() : updateWait(); }
+  else if (st === 'racing') {
+    if (me?.finished) { if (S.phase !== 'done') renderDone('finish'); else updateDoneWait(); }
+    else if (S.phase === 'play') renderTop();
+    else if (S.phase !== 'done') startPlay();
+    else if (S.phase === 'done' && S.timeOverAt && Date.now() - S.timeOverAt > 8000) renderResult();
+  } else if (st === 'finished' && S.phase !== 'result') renderResult();
+}
+function renderWait() {
+  S.phase = 'wait';
+  sWrap(`<div class="s-center s-wait">
+    ${kartHTML(S.kart, S.pid, 'idle')}
+    <div class="s-title">${esc(S.nick)}</div><div class="vroom">부릉부릉~ 시동 거는 중!</div>
+    <p class="muted">선생님이 출발 신호를 주면 레이스가 시작돼요.</p>
+    <div class="muted" id="wcnt"></div></div>`);
+  updateWait();
+}
+function updateWait() { const w = $('#wcnt'); if (w) w.textContent = `🏎️ 현재 ${S.sum?.total || 1}명 입장`; }
+
+function startPlay() {
+  S.phase = 'play';
+  sWrap(`<div class="s-top" id="sTop"></div><div class="s-status" id="sStatus"></div><div class="s-quiz" id="sQuiz"></div><div id="ovl"></div><div id="mdl"></div>`);
+  renderTop(); renderQuiz();
+  clearInterval(S.tickT); S.tickT = setInterval(sTick, 200);
+  if (S.sum?.started_at && sNow() - S.sum.started_at < 4000) goOverlay();
+  const me = S.sum?.me;
+  if (me?.stun_until && me.stun_until > sNow()) showStun(me.stun_until, '🍌', '미끄러지는 중!', '');
+  if (me?.gift_pending) queueModal({ type: 'gift' });
+  if (me?.attack_ready && S.sum.attack_targets?.length) queueModal({ type: 'attack', targets: S.sum.attack_targets });
+}
+function goOverlay() {
+  const l = $('#fxl'); if (!l) return;
+  const d = document.createElement('div'); d.className = 'plus'; d.style.fontSize = '4rem'; d.textContent = '🚦 출발!';
+  l.appendChild(d); setTimeout(() => d.remove(), 1100); Sound.start();
+}
+function renderTop() {
+  const el = $('#sTop'); if (!el || !S.sum) return;
+  const r = S.sum, me = r.me;
+  const t3 = [0, 1, 2].map(i => { const p = r.top3[i]; return p ? `<span class="${p.id === S.pid ? 'me' : ''}">${MEDALS[i]} ${esc(p.nickname)} ${fmt(p.distance)}m</span>` : '<span>—</span>'; }).join('');
+  el.innerHTML = `<div class="st1">${t3}</div>
+    <div class="st2"><span class="myrank">내 등수 ${r.rank}등</span><span>(${fmt(me.distance)}m)</span>
+      ${r.ahead ? `<span>🔼 앞(${esc(r.ahead.nickname)}) ${r.ahead.distance === me.distance ? '동점' : '-' + fmt(r.ahead.distance - me.distance) + 'm'}</span>` : '<span>👑 선두!</span>'}
+      ${r.behind ? `<span>🔽 뒤(${esc(r.behind.nickname)}) ${r.behind.distance === me.distance ? '동점' : '+' + fmt(me.distance - r.behind.distance) + 'm'}</span>` : ''}
+      <span class="clock" id="clock"></span></div>`;
+  renderStatus(); sTick();
+}
+function renderStatus() {
+  const el = $('#sStatus'); if (!el || !S.sum) return;
+  const me = S.sum.me;
+  el.innerHTML = `${kartHTML(S.kart, S.pid, (S.boostUntil > Date.now() ? 'boosting ' : '') + (me.has_shield ? 'shielded' : ''))}
+    <div class="gauge" title="부스터"><i id="bg"></i></div>
+    <span class="shield-ic ${me.has_shield ? 'on' : ''}" title="실드">🛡️</span>
+    <span class="combo">${me.combo > 0 ? '🔥'.repeat(Math.min(me.combo, 3)) + ' ' + me.combo + '콤보' : ''}</span>`;
+}
+function sTick() {
+  const s = S.room?.settings, c = $('#clock');
+  if (c && s) {
+    if (s.mode === 'time' && S.sum?.started_at) {
+      const left = Math.max(0, S.sum.started_at + s.time_limit * 1000 - sNow()), sec = Math.ceil(left / 1000);
+      c.textContent = `⏱ ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; c.classList.toggle('warn', sec <= 10);
+      if (left <= 0 && S.phase === 'play') { S.timeOverAt = Date.now(); renderDone('time'); }
+    } else c.textContent = `🏁 ${fmt(s.target_distance)}m`;
+  }
+  const bg = $('#bg'); if (bg) bg.style.width = Math.max(0, (S.boostUntil - Date.now()) / RULES.BOOST_MS * 100) + '%';
+  const k = $('#sStatus .kart'); if (k) k.classList.toggle('boosting', S.boostUntil > Date.now());
+}
+function renderQuiz() {
+  const el = $('#sQuiz'); if (!el) return;
+  const q = S.room.questions[S.q];
+  if (!q) { el.innerHTML = '<div class="qbox">문제를 불러오는 중…</div>'; return; }
+  const no = (S.sum?.me?.answered_count || 0) + 1;
+  el.innerHTML = `<div class="qbox"><div class="qn">${no}번째 문제</div>${esc(q.question)}</div>
+    <div class="answers">${q.options.map((o, i) => `<button class="ans a${i}" data-i="${i}"><span class="n">${i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>`;
+  $$('.ans', el).forEach(b => b.onclick = () => answer(Number(b.dataset.i)));
+  S.busy = false;
+}
+async function answer(sel) {
+  if (S.busy || S.modalOn || S.stunUntil > Date.now() || S.phase !== 'play') return;
+  S.busy = true;
+  const btns = $$('.ans'); btns.forEach((b, i) => b.classList.toggle('dim', i !== sel));
+  let r;
+  try { r = await S.api.submitAnswer(S.pid, S.tok, S.q, sel); }
+  catch (e) { toast(errMsg(e), 'err'); btns.forEach(b => b.classList.remove('dim')); S.busy = false; return; }
+  setOffset(r.server_now);
+  if (!r.ok) {
+    if (r.reason === 'stunned') { showStun(r.stun_until, '🍌', '아직 미끄러지는 중!', ''); btns.forEach(b => b.classList.remove('dim')); S.busy = false; }
+    else if (r.reason === 'stale') { S.q = r.current_q; renderQuiz(); }
+    else if (r.reason === 'time_over') { S.timeOverAt = Date.now(); renderDone('time'); }
+    else if (r.reason === 'finished') renderDone('finish');
+    else { await pollOnce().catch(() => {}); routeByStatus(); }
+    return;
+  }
+  const q = S.room.questions[S.q];
+  btns.forEach((b, i) => { b.classList.remove('dim'); if (i === r.correct_index) b.classList.add('right'); else if (i === sel) b.classList.add('wrong'); else b.classList.add('dim'); });
+  Object.assign(S.sum.me, { distance: r.distance, combo: r.combo, has_shield: r.has_shield, answered_count: (S.sum.me.answered_count || 0) + 1 });
+  if (r.correct) S.sum.me.correct_count = (S.sum.me.correct_count || 0) + 1;
+  S.sum.rank = r.rank || S.sum.rank;
+  S.q = r.current_q;
+  if (r.correct) {
+    Sound.correct(); S.boostUntil = Date.now() + RULES.BOOST_MS; fxPlus('+100m 🚀');
+    renderTop();
+    await sleep(750);
+  } else {
+    Sound.wrong();
+    const right = q?.options[r.correct_index];
+    renderTop();
+    await showStun(r.stun_until, '🍌', '앗! 바나나 껍질에 미끄러졌다!', right != null ? `정답은 ${r.correct_index + 1}번 「${right}」` : '');
+  }
+  if (r.finished) { renderDone('finish'); return; }
+  if (r.attack_ready && r.attack_targets?.length) queueModal({ type: 'attack', targets: r.attack_targets });
+  if (r.gift) queueModal({ type: 'gift' });
+  if (S.phase === 'play') renderQuiz();
+}
+function fxPlus(txt) {
+  const l = $('#fxl'); if (!l) return;
+  const f = document.createElement('div'); f.className = 'flash-g'; l.appendChild(f); setTimeout(() => f.remove(), 700);
+  const d = document.createElement('div'); d.className = 'plus'; d.textContent = txt; l.appendChild(d); setTimeout(() => d.remove(), 1000);
+}
+function showStun(untilServer, emo, msg, hint, water = false) {
+  const untilLocal = untilServer - S.offset;
+  S.stunUntil = Math.max(S.stunUntil, untilLocal);
+  const host = $('#ovl'); if (!host) return Promise.resolve();
+  if (host.firstChild) { /* 이미 표시 중이면 시간만 연장 */ return new Promise(res => { const w = setInterval(() => { if (Date.now() >= S.stunUntil) { clearInterval(w); res(); } }, 100); }); }
+  host.innerHTML = `<div class="ov stun ${water ? 'water' : ''}"><div class="bigemo">${emo}</div><div class="msg">${esc(msg)}</div><div class="cd" id="cd"></div>${hint ? `<div class="hint">💡 ${esc(hint)}</div>` : ''}</div>`;
+  return new Promise(res => {
+    const t = setInterval(() => {
+      const left = S.stunUntil - Date.now(), cd = $('#cd');
+      if (cd) cd.textContent = Math.max(0, Math.ceil(left / 1000)) + '초';
+      if (left <= 0) { clearInterval(t); host.innerHTML = ''; res(); }
+    }, 100);
+  });
+}
+function onHit(ev) {
+  if (S.phase !== 'play') return;
+  Sound.hit();
+  if (ev.event_type === 'banana') { showStun(sNow() + RULES.STUN_BANANA, '🍌', ev.message, ''); }
+  else if (ev.event_type === 'attack') { showStun(sNow() + RULES.STUN_WATER, '💧', ev.message + ' (-80m)', '', true); }
+  else if (ev.event_type === 'popcorn') { popcornRain(); toast(ev.message + ' (-50m)', 'err', 3000); }
+  else if (ev.event_type === 'shield') { toast('🛡️ 실드가 공격을 막아줬어요!', 'ok'); }
+  setTimeout(() => pollOnce().then(() => S.phase === 'play' && renderTop()).catch(() => {}), 300);
+}
+function popcornRain() {
+  const l = $('#fxl'); if (!l) return;
+  for (let i = 0; i < 26; i++) {
+    const p = document.createElement('div'); p.className = 'popc'; p.textContent = '🍿';
+    p.style.left = Math.random() * 92 + '%'; p.style.top = Math.random() * 60 + '%'; p.style.animationDelay = Math.random() * .4 + 's';
+    l.appendChild(p); setTimeout(() => p.remove(), 3400);
+  }
+}
+function queueModal(m) { S.modalQ.push(m); if (!S.modalOn) nextModal(); }
+async function nextModal() {
+  // 스턴 중이면 끝날 때까지 대기
+  while (S.stunUntil > Date.now()) await sleep(200);
+  const m = S.modalQ.shift(); const host = $('#mdl');
+  if (!m || !host || S.phase !== 'play') { S.modalOn = false; return; }
+  S.modalOn = true;
+  if (m.type === 'attack') await attackModal(host, m.targets); else await giftModal(host);
+  host.innerHTML = ''; S.modalOn = false;
+  if (S.modalQ.length) nextModal();
+}
+function attackModal(host, targets) {
+  return new Promise(res => {
+    Sound.gift();
+    host.innerHTML = `<div class="ov modal2"><div class="atk-banner">🎯 공격 찬스! 누구를 쏠까요?</div><div class="muted">3콤보 달성! 💧 물파리로 앞 친구를 -80m!</div>
+      <div class="tbar"><i style="animation-duration:5s"></i></div>
+      <div class="atk-list">${targets.map(t => `<button class="atk-btn" data-id="${t.id}">${kartHTML(t.kart_type, t.id)}<span>${esc(t.nickname)}</span><small>+${fmt(t.distance - S.sum.me.distance)}m 앞</small></button>`).join('')}</div>
+      <button class="btn ghost" id="skip">그냥 달릴래요</button></div>`;
+    let done = false;
+    const finish = () => { if (!done) { done = true; clearTimeout(to); res(); } };
+    const to = setTimeout(finish, 5000);
+    $('#skip', host).onclick = finish;
+    $$('.atk-btn', host).forEach(b => b.onclick = async () => {
+      if (done) return; done = true; clearTimeout(to);
+      try {
+        const r = await S.api.useAttack(S.pid, S.tok, b.dataset.id);
+        if (r.ok) { Sound.hit(); toast(r.blocked ? `🛡️ ${r.target_nickname}님의 실드에 막혔어요!` : `💧 뿅! ${r.target_nickname}님 명중! (-80m)`, r.blocked ? '' : 'ok'); S.items.push(r.blocked ? '💧 물파리(막힘)' : `💧 물파리 → ${r.target_nickname}`); saveItems(); }
+        else toast('공격 기회가 지나갔어요.');
+      } catch (e) { toast(errMsg(e), 'err'); }
+      res();
+    });
+  });
+}
+const GIFT_INFO = {
+  boost: ['🚀', '황금 부스터!', '+150m 대질주!'], shield: ['🛡️', '방어막 실드!', '다음 공격 1번을 막아줘요'],
+  banana: ['🍌', '바나나 투척!', '앞 친구에게 바나나를 던졌어요'], popcorn: ['🍿', '팝콘 발사!', '상위권 친구에게 팝콘을 날렸어요']
+};
+function giftModal(host) {
+  return new Promise(res => {
+    Sound.gift();
+    host.innerHTML = `<div class="ov modal2" id="gbox"><div class="atk-banner">🎁 선물 상자 등장!</div><div class="giftbox">🎁</div><div class="msg">상자를 터치해서 열어 보세요!</div></div>`;
+    let opened = false;
+    const open = async () => {
+      if (opened) return; opened = true; clearTimeout(auto);
+      try {
+        const r = await S.api.openGift(S.pid, S.tok);
+        if (!r.ok) { res(); return; }
+        const [emo, title, sub] = GIFT_INFO[r.kind];
+        let extra = r.target_nickname ? ` → ${r.target_nickname}` : '';
+        if (r.blocked) extra += ' (실드에 막힘!)';
+        host.innerHTML = `<div class="ov modal2"><div class="reward">${emo}</div><div class="atk-banner">${title}</div><div class="msg">${esc(sub + extra)}</div></div>`;
+        Sound.correct();
+        if (r.kind === 'boost') { S.boostUntil = Date.now() + RULES.BOOST_MS; S.sum.me.distance = r.distance; }
+        S.sum.me.has_shield = r.has_shield;
+        S.items.push(`${emo} ${title.replace('!', '')}${extra}`); saveItems();
+        renderTop();
+        await sleep(1600);
+        if (r.finished) { res(); renderDone('finish'); return; }
+      } catch (e) { toast(errMsg(e), 'err'); }
+      res();
+    };
+    $('#gbox', host).onclick = open;
+    const auto = setTimeout(open, 8000);
+  });
+}
+function renderDone(kind) {
+  S.phase = 'done'; clearInterval(S.tickT);
+  $('#mdl') && ($('#mdl').innerHTML = ''); S.modalQ = []; S.modalOn = false;
+  if (kind === 'finish') Sound.finish();
+  sWrap(`<div class="s-center">
+    <div style="font-size:5rem">${kind === 'finish' ? '🏁' : '⏱'}</div>
+    <div class="s-title">${kind === 'finish' ? '완주 성공!' : '타임 오버!'}</div>
+    ${kartHTML(S.kart, S.pid, 'boosting', '--ks:1.6')}
+    <div class="rk" id="dRank" style="font-size:2rem;font-weight:900;color:var(--yellow)"></div>
+    <p class="muted">다른 친구들의 레이스가 끝나면 최종 결과가 나와요.</p></div>`);
+  pollOnce().then(updateDoneWait).catch(() => {});
+}
+function updateDoneWait() { const d = $('#dRank'); if (d && S.sum) d.textContent = `현재 ${S.sum.rank}등 · ${fmt(S.sum.me.distance)}m`; }
+async function renderResult() {
+  S.phase = 'result'; clearInterval(S.tickT); clearTimeout(S.pollT);
+  try { await pollOnce(); } catch {}
+  const r = S.sum, me = r?.me || {};
+  const acc = me.answered_count ? Math.round(me.correct_count / me.answered_count * 100) : 0;
+  const msg = r.rank === 1 ? '최고의 레이서! 우승을 축하해요!' : r.rank <= 3 ? '멋진 질주! 시상대에 올랐어요!' : acc >= 70 ? '정답률 최고! 다음엔 시상대다!' : '끝까지 달린 당신이 진짜 레이서!';
+  sWrap(`<div class="s-center s-result">
+    <div class="medal">${MEDALS[r.rank - 1] || '🏎️'}</div>
+    <div class="rk">최종 ${r.rank}등 <span class="muted" style="font-size:1.2rem">/ ${r.total}명</span></div>
+    <div style="font-weight:800">${esc(msg)}</div>
+    <div class="statgrid"><div>달린 거리<b>${fmt(me.distance)}m</b></div><div>정답<b>${me.correct_count} / ${me.answered_count}</b></div>
+      <div>정답률<b>${acc}%</b></div><div>아이템<b>${S.items.length}개</b></div></div>
+    ${S.items.length ? `<div class="items">${S.items.map(i => `<span>${esc(i)}</span>`).join('')}</div>` : ''}
+    <button class="btn big ghost" id="again">처음으로</button></div>`);
+  $('#again').onclick = () => {
+    lsDel(saveKey()); S.unsubEv?.(); clearTimeout(S.pollT);
+    Object.assign(S, { pid: null, tok: null, sum: null, q: null, items: [], unsubEv: null, stunUntil: 0, boostUntil: 0, timeOverAt: 0, modalQ: [], modalOn: false });
+    renderPin('');
+  };
+  if (r.rank <= 3) for (let i = 0; i < 24; i++) {
+    const c = document.createElement('div'); c.className = 'confetti'; c.textContent = ['🎉', '⭐', '✨'][i % 3];
+    c.style.left = Math.random() * 100 + 'vw'; c.style.animationDuration = 2.5 + Math.random() * 2.5 + 's'; c.style.animationDelay = Math.random() * 1.5 + 's';
+    $('#fxl').appendChild(c);
+  }
+}
+
+/* =====================================================================
+   7. 시작
+   ===================================================================== */
+if (params.has('join')) studentMain(params.get('join') || '');
+else renderHome();
+</script>
+</body>
+</html>

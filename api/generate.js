@@ -1,5 +1,5 @@
 // POST /api/generate
-// body: { material: { kind: 'text', text } | { kind: 'pdf', b64 }, grade: 1~6, difficulty: 'low'|'mid'|'high', count: 1~50 }
+// body: { material: { kind: 'text', text } | { kind: 'pdf', b64 } | { kind: 'images', images: [jpeg b64...] }, grade: 1~6, difficulty: 'low'|'mid'|'high', count: 1~50 }
 // Gemini API 키는 버셀 환경 변수 GEMINI_API_KEY 에만 있고 브라우저로 나가지 않습니다.
 
 const DEFAULT_MODEL = 'gemini-3.5-flash';
@@ -44,7 +44,7 @@ module.exports = async (req, res) => {
   const { material, grade, difficulty, count } = body || {};
   const g = Math.round(Number(grade));
   const n = Math.round(Number(count));
-  if (!material || !['text', 'pdf'].includes(material.kind)) return res.status(400).json({ error: '학습 자료가 없어요.' });
+  if (!material || !['text', 'pdf', 'images'].includes(material.kind)) return res.status(400).json({ error: '학습 자료가 없어요.' });
   if (!(g >= 1 && g <= 6)) return res.status(400).json({ error: '학년 값이 올바르지 않아요.' });
   if (!['low', 'mid', 'high'].includes(difficulty)) return res.status(400).json({ error: '난이도 값이 올바르지 않아요.' });
   if (!(n >= 1 && n <= 50)) return res.status(400).json({ error: '문항 수는 1~50개여야 해요.' });
@@ -55,8 +55,13 @@ module.exports = async (req, res) => {
     if (typeof material.b64 !== 'string' || !material.b64 || material.b64.length > 4 * 1024 * 1024)
       return res.status(413).json({ error: 'PDF가 너무 커요. 텍스트로 붙여넣어 주세요.' });
     parts = [{ inline_data: { mime_type: 'application/pdf', data: material.b64 } }, { text: '[학습 자료]는 첨부한 PDF야.\n\n' + prompt }];
+  } else if (material.kind === 'images') {
+    const imgs = Array.isArray(material.images) ? material.images.filter(x => typeof x === 'string' && x) : [];
+    const total = imgs.reduce((t, x) => t + x.length, 0);
+    if (!imgs.length || imgs.length > 60 || total > 4.2 * 1024 * 1024) return res.status(413).json({ error: '페이지 사진이 너무 많아요. 필요한 부분만 올려 주세요.' });
+    parts = [...imgs.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })), { text: '[학습 자료]는 첨부한 교재 페이지 사진들이야.\n\n' + prompt }];
   } else {
-    const text = String(material.text || '').slice(0, 30000);
+    const text = String(material.text || '').slice(0, 100000);
     if (text.trim().length < 30) return res.status(400).json({ error: '학습 자료 내용이 너무 짧아요.' });
     parts = [{ text: '[학습 자료]\n' + text + '\n\n' + prompt }];
   }

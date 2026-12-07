@@ -281,6 +281,19 @@ body.has-phone.phone-min .race-head{padding-right:250px}
 .s-status .kart{--ks:.9}
 .gauge{flex:1;height:16px;background:var(--soft);border-radius:99px;overflow:hidden;position:relative;box-shadow:var(--press)}
 .gauge i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#ffc28c,#ff9ec7);border-radius:99px;transition:width .2s linear;box-shadow:inset 0 3px 3px rgba(255,255,255,.6)}
+.s-items{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 14px 6px}
+.slot{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:24px;background:var(--card);box-shadow:var(--clay-sm);text-align:left;min-height:66px;min-width:0;transition:transform .12s cubic-bezier(.3,1.6,.5,1)}
+.slot:active{transform:scale(.94)}
+.slot>span:last-child{display:flex;flex-direction:column;min-width:0}
+.slot .se{font-size:1.8rem;width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.7);box-shadow:inset 2px 3px 5px rgba(255,255,255,.9),inset -2px -3px 5px rgba(0,0,0,.06)}
+.slot .sn{font-family:"Jua",sans-serif;font-size:1.15rem;line-height:1.1}
+.slot .sd{font-size:.7rem;color:var(--muted);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slot.atk{background:linear-gradient(160deg,#ffe2ee,#ffc2da);box-shadow:0 6px 14px rgba(255,122,168,.3),var(--pop);color:#7a1d45;animation:glow 1.6s ease-in-out infinite}
+.slot.self{background:linear-gradient(160deg,#e3f1ff,#bcdcff);box-shadow:0 6px 14px rgba(106,174,255,.3),var(--pop);color:#183f7a;animation:glow 1.6s ease-in-out infinite}
+.slot.vacant{background:var(--soft);box-shadow:var(--press);color:#b9b0d3}
+.slot.vacant .se{background:transparent;box-shadow:none;opacity:.5}
+.slot.new{animation:popin .6s cubic-bezier(.2,1.7,.4,1),glow 1.6s ease-in-out .6s infinite}
+@keyframes glow{50%{transform:translateY(-2px)}}
 .combo{font-family:"Jua",sans-serif;color:var(--orange);min-width:62px;text-align:right}
 .shield-ic{font-size:1.3rem;opacity:.25}.shield-ic.on{opacity:1;filter:drop-shadow(0 0 6px #8ec8ff)}
 .s-quiz{flex:1;display:flex;flex-direction:column;padding:4px 14px 16px;gap:14px}
@@ -363,6 +376,16 @@ const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash'];
    ===================================================================== */
 const RULES = { STEP: 100, GOLD: 150, POPCORN: 50, WATER: 80, STUN_WRONG: 3000, STUN_BANANA: 3000, STUN_WATER: 2000, BOOST_MS: 5000 };
 const TIME_Q = { 60: 15, 180: 25, 300: 35, 600: 50 };
+const ITEMS = {
+  banana:    { emo: '🍌', name: '바나나',  desc: '바로 앞 친구 3초 미끄러짐', kind: 'atk' },
+  popcorn:   { emo: '🍿', name: '팝콘',    desc: '1등에게 발사! -50m', kind: 'atk' },
+  water:     { emo: '💧', name: '물폭탄',  desc: '앞 친구 골라서 -80m', kind: 'atk' },
+  lightning: { emo: '⚡', name: '번개',    desc: '내 앞 모두 -40m 멈춤', kind: 'atk' },
+  boost:     { emo: '🚀', name: '부스터',  desc: '+150m 질주!', kind: 'self' },
+  magnet:    { emo: '🧲', name: '자석',    desc: '앞 친구 바로 뒤까지', kind: 'self' },
+  shield:    { emo: '🛡️', name: '실드',    desc: '공격 1번 막기', kind: 'self' }
+};
+const ATTACK_ITEMS = ['banana', 'popcorn', 'water', 'lightning'];
 const KARTS = ['🐶','🐱','🐰','🦊','🐼','🐯','🐸','🐧','🐨','🦁','🐹','🐵'];
 const DIFF_LABEL = { low: '하', mid: '중', high: '상' };
 const app = document.getElementById('app');
@@ -540,7 +563,7 @@ class LocalServer {
     if (ps.some(p => p.nickname === nick)) throw new Error('NICKNAME_TAKEN');
     const order = shuffle([...Array(r.questions.length).keys()]);
     const p = { id: uid(), room_id: r.id, nickname: nick, kart_type: kart || '🐶', distance: 0, combo: 0, correct_count: 0, answered_count: 0,
-      q_order: order, current_q: order[0], has_shield: false, attack_ready: false, gift_pending: false, stun_until: null, finished_at: null, created_at: Date.now() };
+      q_order: order, current_q: order[0], has_shield: false, items: [], stun_until: null, finished_at: null, created_at: Date.now() };
     this.players[p.id] = p; const tok = uid(); this.ptok[p.id] = tok;
     this.touch(p);
     return { player_id: p.id, token: tok, room_id: r.id, status: r.status, current_q: p.current_q };
@@ -564,6 +587,16 @@ class LocalServer {
     return this.roomPs(p.room_id).filter(x => x.id !== p.id && !x.finished_at && x.distance > p.distance)
       .sort((a, b) => a.distance - b.distance).slice(0, 3).map(x => this.pub(x));
   }
+  rollItem(p) {
+    const r = this.rooms[p.room_id], allow = r.settings.allow_attack !== false;
+    let w = { top: { banana: 30, popcorn: 10, water: 15, boost: 25, shield: 20 },
+              mid: { banana: 20, popcorn: 20, water: 20, boost: 20, magnet: 10, shield: 10 },
+              bottom: { popcorn: 15, water: 15, lightning: 10, boost: 25, magnet: 25, shield: 10 } }[this.tier(p)];
+    if (!allow) w = Object.fromEntries(Object.entries(w).filter(([k]) => !ATTACK_ITEMS.includes(k)));
+    let x = Math.random() * Object.values(w).reduce((a, b) => a + b, 0);
+    for (const [k, v] of Object.entries(w)) { x -= v; if (x < 0) return k; }
+    return 'boost';
+  }
   async submitAnswer(pid, tok, qidx, sel) {
     const p = this.auth(pid, tok), r = this.rooms[p.room_id], now = Date.now();
     if (r.status !== 'racing') return { ok: false, reason: r.status === 'waiting' ? 'not_started' : 'race_over', server_now: now };
@@ -572,94 +605,97 @@ class LocalServer {
     if (p.stun_until && p.stun_until > now) return { ok: false, reason: 'stunned', stun_until: p.stun_until, server_now: now };
     if (qidx !== p.current_q) return { ok: false, reason: 'stale', current_q: p.current_q, server_now: now };
     const ans = this.secrets[r.id].answers[String(qidx)], correct = ans === sel, n = r.questions.length;
-    const allow = r.settings.allow_attack !== false;
     let next;
     if (p.answered_count + 1 < n) next = p.q_order[p.answered_count + 1];
     else { next = Math.floor(Math.random() * n); if (n > 1 && next === p.current_q) next = (next + 1) % n; }
-    const before = this.leader(r.id); let finished = false;
+    const before = this.leader(r.id); let finished = false, newItem = null;
     p.answered_count++; p.current_q = next;
     if (correct) {
-      p.distance += RULES.STEP; p.combo++; p.correct_count++; p.attack_ready = allow && p.combo % 3 === 0;
+      p.distance += RULES.STEP; p.combo++; p.correct_count++;
       this.ev(r.id, 'boost', `🚀 [${p.nickname}]님이 정답을 맞히고 5초 부스터로 질주합니다!`, p.id);
       finished = this.afterMove(p); this.leadCheck(p, before);
+      if (!finished && p.items.length < 2) {
+        const prob = { top: .35, mid: .5, bottom: .7 }[this.tier(p)];
+        if (p.combo % 3 === 0 || Math.random() < prob) { newItem = this.rollItem(p); p.items.push(newItem); }
+      }
     } else {
-      p.combo = 0; p.attack_ready = false; p.stun_until = now + RULES.STUN_WRONG;
+      p.combo = 0; p.stun_until = now + RULES.STUN_WRONG;
       this.ev(r.id, 'banana', `🍌 [${p.nickname}]님이 바나나 껍질을 밟고 3초간 미끄러집니다!`, p.id);
-    }
-    if (!finished && p.answered_count % 3 === 0 && !p.gift_pending) {
-      if (Math.random() < { top: .15, mid: .25, bottom: .4 }[this.tier(p)]) p.gift_pending = true;
     }
     this.touch(p);
     return { ok: true, correct, correct_index: ans, distance: p.distance, combo: p.combo, has_shield: p.has_shield, stun_until: p.stun_until,
-      current_q: p.current_q, attack_ready: p.attack_ready, attack_targets: p.attack_ready ? this.targets(p) : [], gift: p.gift_pending,
-      finished: !!p.finished_at, rank: this.rankOf(p), server_now: now };
+      current_q: p.current_q, items: [...p.items], new_item: newItem, finished: !!p.finished_at, rank: this.rankOf(p), server_now: now };
   }
-  async useAttack(pid, tok, tid) {
-    const p = this.auth(pid, tok), r = this.rooms[p.room_id], now = Date.now();
-    if (!p.attack_ready) return { ok: false, reason: 'no_attack' };
-    if (r.status !== 'racing') return { ok: false, reason: 'race_over' };
-    const t = this.players[tid];
-    if (!t || t.room_id !== p.room_id || t.id === p.id || t.finished_at) return { ok: false, reason: 'bad_target' };
-    p.attack_ready = false; this.touch(p);
+  hit(r, p, t, kind, meters, stunMs, msg) {
+    const now = Date.now();
     if (t.has_shield) {
       t.has_shield = false; this.touch(t);
-      this.ev(r.id, 'shield', `🛡️ [${t.nickname}]님이 실드로 [${p.nickname}]님의 물파리 공격을 막아냈습니다!`, p.id, t.id);
-      return { ok: true, blocked: true, target_nickname: t.nickname };
+      this.ev(r.id, 'shield', `🛡️ [${t.nickname}]님이 실드로 [${p.nickname}]님의 ${{ banana: '바나나', popcorn: '팝콘', attack: '물폭탄' }[kind] || '번개'} 공격을 막아냈습니다!`, p.id, t.id);
+      return false;
     }
-    t.distance = Math.max(0, t.distance - RULES.WATER); t.stun_until = Math.max(t.stun_until || now, now + RULES.STUN_WATER); this.touch(t);
-    this.ev(r.id, 'attack', `💧 [${p.nickname}]님이 3콤보 달성! 앞선 [${t.nickname}]님의 카트를 뿅! 쏘아 맞혔습니다!`, p.id, t.id);
-    return { ok: true, blocked: false, target_nickname: t.nickname };
+    t.distance = Math.max(0, t.distance - meters);
+    if (stunMs) t.stun_until = Math.max(t.stun_until || now, now + stunMs);
+    this.touch(t);
+    if (msg) this.ev(r.id, kind, msg, p.id, t.id);
+    return true;
   }
-  async openGift(pid, tok) {
+  async useItem(pid, tok, slot, tid = null) {
     const p = this.auth(pid, tok), r = this.rooms[p.room_id], now = Date.now();
-    if (!p.gift_pending) return { ok: false, reason: 'no_gift' };
-    p.gift_pending = false;
-    if (r.status !== 'racing' || p.finished_at) { this.touch(p); return { ok: false, reason: 'race_over' }; }
-    const allow = r.settings.allow_attack !== false, wb = this.tier(p) === 'bottom' ? 60 : 30;
-    const x = Math.random() * (wb + 25 + (allow ? 45 : 0));
-    let kind = x < wb ? 'boost' : x < wb + 25 ? 'shield' : x < wb + 50 ? 'banana' : 'popcorn';
-    let t = null, trank = 0, blocked = false;
-    if (kind === 'banana') {
-      t = this.roomPs(r.id).filter(o => o.id !== p.id && !o.finished_at && o.distance > p.distance).sort((a, b) => a.distance - b.distance)[0];
-      if (!t) kind = 'shield';
-    } else if (kind === 'popcorn') {
-      const top = this.ranked(r.id).slice(0, 3).filter(o => o.id !== p.id && !o.finished_at);
-      t = top[Math.floor(Math.random() * top.length)];
-      if (!t) kind = 'shield'; else trank = this.rankOf(t);
-    }
-    if (kind === 'boost') {
-      const before = this.leader(r.id);
-      p.distance += RULES.GOLD;
-      this.ev(r.id, 'gift', `🎁 [${p.nickname}]님이 선물 상자에서 황금 부스터(+150m)를 뽑았습니다! 대역전!`, p.id);
+    if (r.status !== 'racing') return { ok: false, reason: 'race_over' };
+    if (p.finished_at) return { ok: false, reason: 'finished' };
+    if (p.stun_until && p.stun_until > now) return { ok: false, reason: 'stunned', stun_until: p.stun_until, server_now: now };
+    if (!(slot >= 1 && slot <= p.items.length)) return { ok: false, reason: 'no_item', items: [...p.items] };
+    const item = p.items[slot - 1];
+    const ahead = () => this.roomPs(r.id).filter(o => o.id !== p.id && !o.finished_at && o.distance > p.distance).sort((a, b) => a.distance - b.distance);
+    let t = null, trank = 0;
+    if (item === 'banana') { t = ahead()[0]; if (!t) return { ok: false, reason: 'no_target', items: [...p.items] }; }
+    else if (item === 'popcorn') {
+      t = this.ranked(r.id).find(o => o.id !== p.id && !o.finished_at);
+      if (!t) return { ok: false, reason: 'no_target', items: [...p.items] }; trank = this.rankOf(t);
+    } else if (item === 'water') {
+      const ts = this.targets(p);
+      if (!ts.length) return { ok: false, reason: 'no_target', items: [...p.items] };
+      if (!tid || !ts.some(x => x.id === tid)) return { ok: false, reason: 'need_target', targets: ts, items: [...p.items] };
+      t = this.players[tid];
+    } else if (item === 'lightning' && !ahead().length) return { ok: false, reason: 'no_target', items: [...p.items] };
+    p.items.splice(slot - 1, 1);
+    let hitOk = true, cnt = 0, blocked = 0;
+    if (item === 'boost') {
+      const before = this.leader(r.id); p.distance += 150;
+      this.ev(r.id, 'item', `🚀 [${p.nickname}]님이 부스터 아이템을 터뜨려 +150m 질주합니다!`, p.id);
       this.afterMove(p); this.leadCheck(p, before);
-    } else if (kind === 'shield') {
-      p.has_shield = true;
-      this.ev(r.id, 'gift', `🎁 [${p.nickname}]님이 선물 상자에서 방어막 실드를 얻었습니다!`, p.id);
-    } else if (t.has_shield) {
-      blocked = true; t.has_shield = false; this.touch(t);
-      this.ev(r.id, 'shield', `🛡️ [${t.nickname}]님이 실드로 [${p.nickname}]님의 ${kind === 'banana' ? '바나나' : '팝콘'} 공격을 막아냈습니다!`, p.id, t.id);
-    } else if (kind === 'banana') {
-      t.stun_until = Math.max(t.stun_until || now, now + RULES.STUN_BANANA); this.touch(t);
-      this.ev(r.id, 'banana', `🍌 [${p.nickname}]님이 [${t.nickname}]님 앞에 바나나를 던졌습니다!`, p.id, t.id);
-    } else {
-      t.distance = Math.max(0, t.distance - RULES.POPCORN); this.touch(t);
-      this.ev(r.id, 'popcorn', `🍿 [${p.nickname}]님이 날린 팝콘 과자가 ${trank}등 [${t.nickname}]님의 카트를 강타했습니다!`, p.id, t.id);
+    } else if (item === 'magnet') {
+      const before = this.leader(r.id), a = ahead()[0];
+      const gain = a ? Math.min(Math.max(50, a.distance - 10 - p.distance), 300) : 100;
+      p.distance += gain;
+      this.ev(r.id, 'item', a ? `🧲 [${p.nickname}]님이 자석으로 [${a.nickname}]님 바로 뒤까지 끌려갑니다! (+${gain}m)` : `🧲 [${p.nickname}]님이 자석을 써서 +100m 앞으로 나갑니다!`, p.id);
+      this.afterMove(p); this.leadCheck(p, before);
+    } else if (item === 'shield') {
+      p.has_shield = true; this.ev(r.id, 'item', `🛡️ [${p.nickname}]님이 방어막 실드를 장착했습니다!`, p.id);
+    } else if (item === 'banana') hitOk = this.hit(r, p, t, 'banana', 0, 3000, `🍌 [${p.nickname}]님이 [${t.nickname}]님 앞에 바나나를 던졌습니다! (3초 미끄러짐)`);
+    else if (item === 'popcorn') hitOk = this.hit(r, p, t, 'popcorn', 50, 0, `🍿 [${p.nickname}]님이 날린 팝콘 과자가 ${trank}등 [${t.nickname}]님의 카트를 강타했습니다! (-50m)`);
+    else if (item === 'water') hitOk = this.hit(r, p, t, 'attack', 80, 2000, `💧 [${p.nickname}]님이 앞선 [${t.nickname}]님에게 물폭탄을 뿅! (-80m)`);
+    else if (item === 'lightning') {
+      for (const o of ahead()) this.hit(r, p, o, 'lightning_hit', 40, 2000, '⚡') ? cnt++ : blocked++;
+      this.ev(r.id, 'lightning', `⚡ [${p.nickname}]님이 번개를 내리쳐 앞선 ${cnt}명을 모두 멈춰 세웠습니다! (-40m)`, p.id);
     }
     this.touch(p);
-    return { ok: true, kind, blocked, target_nickname: t ? t.nickname : null, distance: p.distance, has_shield: p.has_shield, finished: !!p.finished_at };
+    const single = ['banana', 'popcorn', 'water'].includes(item);
+    return { ok: true, item, blocked: single ? !hitOk : false, target_nickname: single ? t.nickname : null, hit_count: cnt, blocked_count: blocked,
+      distance: p.distance, has_shield: p.has_shield, items: [...p.items], finished: !!p.finished_at };
   }
   async rankSummary(pid, tok) {
     const p = this.auth(pid, tok), r = this.rooms[p.room_id], list = this.ranked(r.id), i = list.findIndex(x => x.id === p.id);
     return { ok: true, status: r.status, started_at: r.started_at, server_now: Date.now(), settings: r.settings, total: list.length, rank: i + 1,
       top3: list.slice(0, 3).map(x => this.pub(x)), ahead: this.pub(list[i - 1]), behind: this.pub(list[i + 1]),
-      me: { ...this.pub(p), combo: p.combo, has_shield: p.has_shield, stun_until: p.stun_until, attack_ready: p.attack_ready, gift_pending: p.gift_pending,
+      me: { ...this.pub(p), combo: p.combo, has_shield: p.has_shield, stun_until: p.stun_until, items: [...p.items],
         current_q: p.current_q, correct_count: p.correct_count, answered_count: p.answered_count },
-      attack_targets: p.attack_ready ? this.targets(p) : [] };
+      attack_targets: this.targets(p) };
   }
 }
 
 /* 데모 호스트: 같은 브라우저의 학생 화면(iframe / 새 탭)과 메시지로 통신 */
-const DEMO_METHODS = ['getRoomByCode', 'joinRoom', 'submitAnswer', 'useAttack', 'openGift', 'rankSummary'];
+const DEMO_METHODS = ['getRoomByCode', 'joinRoom', 'submitAnswer', 'useItem', 'rankSummary'];
 function startDemoHost(server) {
   const sources = new Set(); let bc = null;
   const handle = async (d, reply) => {
@@ -699,8 +735,7 @@ class LocalClient {
   getRoomByCode(c) { return this.call('getRoomByCode', c); }
   joinRoom(c, n, k) { return this.call('joinRoom', c, n, k); }
   submitAnswer(...a) { return this.call('submitAnswer', ...a); }
-  useAttack(...a) { return this.call('useAttack', ...a); }
-  openGift(...a) { return this.call('openGift', ...a); }
+  useItem(...a) { return this.call('useItem', ...a); }
   rankSummary(...a) { return this.call('rankSummary', ...a); }
   subscribeMyEvents(pid, cb) { const f = ev => { if (ev.target_player_id === pid) cb(ev); }; this.evCbs.add(f); return () => this.evCbs.delete(f); }
 }
@@ -741,8 +776,7 @@ class SupaBackend {
   }
   joinRoom(code, nick, kart) { return this.rpc('join_room', { p_code: String(code), p_nickname: nick, p_kart: kart }); }
   submitAnswer(pid, tok, q, s) { return this.rpc('submit_answer', { p_player_id: pid, p_token: tok, p_question_idx: q, p_selected: s }); }
-  useAttack(pid, tok, t) { return this.rpc('use_attack', { p_player_id: pid, p_token: tok, p_target_id: t }); }
-  openGift(pid, tok) { return this.rpc('open_gift', { p_player_id: pid, p_token: tok }); }
+  useItem(pid, tok, slot, t = null) { return this.rpc('use_item', { p_player_id: pid, p_token: tok, p_slot: slot, p_target_id: t }); }
   rankSummary(pid, tok) { return this.rpc('get_my_rank_summary', { p_player_id: pid, p_token: tok }); }
   subscribeMyEvents(pid, cb) {
     const ch = this.sb.channel('me-' + pid)
@@ -998,7 +1032,7 @@ function renderSetup() {
           : `<div class="chips">${[[60, '1분'], [180, '3분'], [300, '5분'], [600, '10분']].map(([v, l]) => chip('time_limit', v, l)).join('')}</div><span class="muted">문항 ${TIME_Q[s.time_limit]}개 생성 · 다 풀면 자동 순환</span>`}
       </div>
       <div class="opt-row"><label>공격 아이템</label><label class="switch"><input type="checkbox" id="atk" ${s.allow_attack ? 'checked' : ''}><span></span></label>
-        <span class="muted">${s.allow_attack ? '🍌 바나나 · 🍿 팝콘 · 💧 물파리 허용' : '부스터와 실드만 등장 (평화 모드)'}</span></div>
+        <span class="muted">${s.allow_attack ? '🍌 바나나 · 🍿 팝콘 · 💧 물폭탄 · ⚡ 번개 + 🚀 부스터 · 🧲 자석 · 🛡️ 실드' : '🚀 부스터 · 🧲 자석 · 🛡️ 실드만 등장 (평화 모드)'}</span></div>
     </section>
     <section class="panel">
       <h2>2. 학습 자료 넣기</h2>
@@ -1181,7 +1215,9 @@ function onTEvent(e) {
   const now = Date.now(), fx = id => { if (!T.fx.has(id)) T.fx.set(id, {}); return T.fx.get(id); };
   switch (e.event_type) {
     case 'boost': fx(e.actor_player_id).boost = now + RULES.BOOST_MS; if (T.phase === 'race') Sound.tick(); break;
-    case 'gift': if (e.message.includes('부스터')) fx(e.actor_player_id).boost = now + RULES.BOOST_MS; Sound.gift(); break;
+    case 'item': if (/^(🚀|🧲)/.test(e.message)) fx(e.actor_player_id).boost = now + RULES.BOOST_MS; Sound.gift(); break;
+    case 'lightning': Sound.hit(); break;
+    case 'lightning_hit': fx(e.target_player_id).hit = { emo: '⚡', until: now + 2000 }; break;
     case 'banana': if (e.target_player_id) fx(e.target_player_id).hit = { emo: '🍌', until: now + 3000 }; Sound.wrong(); break;
     case 'popcorn': fx(e.target_player_id).hit = { emo: '🍿', until: now + 3000 }; Sound.pop(); break;
     case 'attack': fx(e.target_player_id).hit = { emo: '💧', until: now + 2000 }; Sound.hit(); break;
@@ -1381,7 +1417,8 @@ function updateRace() {
   if (tick.dataset.k !== key2) {
     tick.dataset.k = key2;
     const tickerH = tick.parentElement.clientHeight - 40, n = Math.max(3, Math.floor(tickerH / 30));
-    tick.innerHTML = T.events.slice(0, n).map((e, i) => {
+    const list = T.events.filter((e, i) => e.event_type !== 'lightning_hit' && (e.event_type !== 'boost' || i < 3));
+    tick.innerHTML = list.slice(0, n).map((e, i) => {
       const d = new Date(toMs(e.created_at));
       return `<div class="tline t-${e.event_type} ${i < 5 ? 'hot' : ''}"><span class="tm">${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}</span>${esc(e.message)}</div>`;
     }).join('');
@@ -1463,8 +1500,12 @@ class Bots {
         const r = await s.submitAnswer(b.pid, b.tok, b.q, sel);
         if (r.ok) {
           b.q = r.current_q;
-          if (r.attack_ready && r.attack_targets.length) setTimeout(() => s.useAttack(b.pid, b.tok, r.attack_targets[Math.floor(Math.random() * r.attack_targets.length)].id), 900);
-          if (r.gift) setTimeout(() => s.openGift(b.pid, b.tok), 1400);
+          if (r.items?.length && Math.random() < .6) setTimeout(async () => {
+            try {
+              let u = await s.useItem(b.pid, b.tok, 1);
+              if (u.reason === 'need_target') u = await s.useItem(b.pid, b.tok, 1, u.targets[Math.floor(Math.random() * u.targets.length)].id);
+            } catch {}
+          }, 900 + Math.random() * 1500);
           if (r.finished) b.alive = false;
         } else if (r.reason === 'stale') b.q = r.current_q;
         else if (['race_over', 'time_over', 'finished'].includes(r.reason)) b.alive = false;
@@ -1479,7 +1520,7 @@ class Bots {
    6. 학생 화면
    ===================================================================== */
 const S = { api: null, demo: false, code: '', room: null, pid: null, tok: null, nick: '', kart: KARTS[0], sum: null, offset: 0, q: null, busy: false,
-  stunUntil: 0, boostUntil: 0, phase: 'join', items: [], modalQ: [], modalOn: false, pollT: null, unsubEv: null, tickT: null, timeOverAt: 0, ansKey: null };
+  stunUntil: 0, boostUntil: 0, phase: 'join', log: [], inv: [], usingItem: false, modalOn: false, pollT: null, unsubEv: null, tickT: null, timeOverAt: 0, ansKey: null };
 const sNow = () => Date.now() + S.offset;
 const setOffset = sv => { if (sv) S.offset = sv - Date.now(); };
 const saveKey = () => `kqr-p-${S.demo ? 'demo-' : ''}${S.code}`;
@@ -1513,7 +1554,7 @@ function renderPin(code) {
       S.code = c; S.room = room;
       const saved = lsGet(saveKey());
       if (saved && saved.roomId === room.id) {
-        Object.assign(S, { pid: saved.pid, tok: saved.tok, nick: saved.nick, kart: saved.kart, items: saved.items || [] });
+        Object.assign(S, { pid: saved.pid, tok: saved.tok, nick: saved.nick, kart: saved.kart, log: saved.log || [] });
         try { await pollOnce(); afterJoin(); return; } catch { lsDel(saveKey()); }
       }
       if (room.status === 'finished') throw new Error('ROOM_FINISHED');
@@ -1538,20 +1579,21 @@ function renderProfile() {
     $('#joinGo').disabled = true;
     try {
       const j = await S.api.joinRoom(S.code, nick, S.kart);
-      Object.assign(S, { pid: j.player_id, tok: j.token, nick, items: [] });
-      lsSet(saveKey(), { roomId: j.room_id, pid: S.pid, tok: S.tok, nick, kart: S.kart, items: [] });
+      Object.assign(S, { pid: j.player_id, tok: j.token, nick, log: [] });
+      lsSet(saveKey(), { roomId: j.room_id, pid: S.pid, tok: S.tok, nick, kart: S.kart, log: [] });
       await pollOnce(); afterJoin();
     } catch (e) { $('#jerr').innerHTML = `<div class="err-box">${esc(errMsg(e))}</div>`; $('#joinGo').disabled = false; }
   };
   $('#joinGo').onclick = go;
   $('#nick').onkeydown = e => e.key === 'Enter' && go();
 }
-function saveItems() { const s = lsGet(saveKey()); if (s) { s.items = S.items; lsSet(saveKey(), s); } }
+function saveLog() { const s = lsGet(saveKey()); if (s) { s.log = S.log; lsSet(saveKey(), s); } }
 
 async function pollOnce() {
   const r = await S.api.rankSummary(S.pid, S.tok);
   setOffset(r.server_now); S.sum = r;
   if (S.q == null) S.q = r.me.current_q;
+  if (Array.isArray(r.me.items) && !S.usingItem && JSON.stringify(r.me.items) !== JSON.stringify(S.inv)) { S.inv = r.me.items; renderItems(); }
   S.room.status = r.status; S.room.started_at = r.started_at; S.room.settings = r.settings;
   return r;
 }
@@ -1591,28 +1633,28 @@ function updateWait() { const w = $('#wcnt'); if (w) w.textContent = `🏎️ �
 
 function startPlay() {
   S.phase = 'play';
-  sWrap(`<div class="s-top" id="sTop"></div><div class="s-status" id="sStatus"></div><div class="s-quiz" id="sQuiz"></div><div id="ovl"></div><div id="mdl"></div>`);
-  renderTop(); renderQuiz();
+  sWrap(`<div class="s-top" id="sTop"></div><div class="s-status" id="sStatus"></div><div class="s-items" id="sItems"></div><div class="s-quiz" id="sQuiz"></div><div id="ovl"></div><div id="mdl"></div>`);
+  S.inv = S.sum?.me?.items || [];
+  renderTop(); renderItems(); renderQuiz();
   clearInterval(S.tickT); S.tickT = setInterval(sTick, 200);
   if (S.sum?.started_at && sNow() - S.sum.started_at < 4000) goOverlay();
   const me = S.sum?.me;
   if (me?.stun_until && me.stun_until > sNow()) showStun(me.stun_until, '🍌', '미끄러지는 중!', '');
-  if (me?.gift_pending) queueModal({ type: 'gift' });
-  if (me?.attack_ready && S.sum.attack_targets?.length) queueModal({ type: 'attack', targets: S.sum.attack_targets });
 }
 function goOverlay() {
   const l = $('#fxl'); if (!l) return;
   const d = document.createElement('div'); d.className = 'plus'; d.style.fontSize = '4rem'; d.textContent = '🚦 출발!';
   l.appendChild(d); setTimeout(() => d.remove(), 1100); Sound.start();
 }
+const gapTxt = (d, sign) => d > 0 ? sign + fmt(d) + 'm' : d === 0 ? '동점' : '역전!';
 function renderTop() {
   const el = $('#sTop'); if (!el || !S.sum) return;
   const r = S.sum, me = r.me;
   const t3 = [0, 1, 2].map(i => { const p = r.top3[i]; return p ? `<span class="${p.id === S.pid ? 'me' : ''}">${MEDALS[i]} ${esc(p.nickname)} ${fmt(p.distance)}m</span>` : '<span>—</span>'; }).join('');
   el.innerHTML = `<div class="st1">${t3}</div>
     <div class="st2"><span class="myrank">내 등수 ${r.rank}등</span><span>(${fmt(me.distance)}m)</span>
-      ${r.ahead ? `<span>🔼 앞(${esc(r.ahead.nickname)}) ${r.ahead.distance === me.distance ? '동점' : '-' + fmt(r.ahead.distance - me.distance) + 'm'}</span>` : '<span>👑 선두!</span>'}
-      ${r.behind ? `<span>🔽 뒤(${esc(r.behind.nickname)}) ${r.behind.distance === me.distance ? '동점' : '+' + fmt(me.distance - r.behind.distance) + 'm'}</span>` : ''}
+      ${r.ahead ? `<span>🔼 앞(${esc(r.ahead.nickname)}) ${gapTxt(r.ahead.distance - me.distance, '-')}</span>` : '<span>👑 선두!</span>'}
+      ${r.behind ? `<span>🔽 뒤(${esc(r.behind.nickname)}) ${gapTxt(me.distance - r.behind.distance, '+')}</span>` : ''}
       <span class="clock" id="clock"></span></div>`;
   renderStatus(); sTick();
 }
@@ -1668,6 +1710,9 @@ async function answer(sel) {
   if (r.correct) S.sum.me.correct_count = (S.sum.me.correct_count || 0) + 1;
   S.sum.rank = r.rank || S.sum.rank;
   S.q = r.current_q;
+  if (r.items) { S.inv = r.items; renderItems(); }
+  pollOnce().then(() => S.phase === 'play' && renderTop()).catch(() => {});
+  if (r.new_item) itemGet(r.new_item);
   if (r.correct) {
     Sound.correct(); S.boostUntil = Date.now() + RULES.BOOST_MS; fxPlus('+100m 🚀');
     renderTop();
@@ -1679,8 +1724,6 @@ async function answer(sel) {
     await showStun(r.stun_until, '🍌', '앗! 바나나 껍질에 미끄러졌다!', right != null ? `정답은 ${r.correct_index + 1}번 「${right}」` : '');
   }
   if (r.finished) { renderDone('finish'); return; }
-  if (r.attack_ready && r.attack_targets?.length) queueModal({ type: 'attack', targets: r.attack_targets });
-  if (r.gift) queueModal({ type: 'gift' });
   if (S.phase === 'play') renderQuiz();
 }
 function fxPlus(txt) {
@@ -1706,8 +1749,9 @@ function onHit(ev) {
   if (S.phase !== 'play') return;
   Sound.hit();
   if (ev.event_type === 'banana') { showStun(sNow() + RULES.STUN_BANANA, '🍌', ev.message, ''); }
-  else if (ev.event_type === 'attack') { showStun(sNow() + RULES.STUN_WATER, '💧', ev.message + ' (-80m)', '', true); }
-  else if (ev.event_type === 'popcorn') { popcornRain(); toast(ev.message + ' (-50m)', 'err', 3000); }
+  else if (ev.event_type === 'attack') { showStun(sNow() + RULES.STUN_WATER, '💧', ev.message, '', true); }
+  else if (ev.event_type === 'lightning_hit') { showStun(sNow() + 2000, '⚡', '번개를 맞았어요! (-40m)', '', true); }
+  else if (ev.event_type === 'popcorn') { popcornRain(); toast(ev.message, 'err', 3000); }
   else if (ev.event_type === 'shield') { toast('🛡️ 실드가 공격을 막아줬어요!', 'ok'); }
   setTimeout(() => pollOnce().then(() => S.phase === 'play' && renderTop()).catch(() => {}), 300);
 }
@@ -1719,74 +1763,76 @@ function popcornRain() {
     l.appendChild(p); setTimeout(() => p.remove(), 3400);
   }
 }
-function queueModal(m) { S.modalQ.push(m); if (!S.modalOn) nextModal(); }
-async function nextModal() {
-  // 스턴 중이면 끝날 때까지 대기
-  while (S.stunUntil > Date.now()) await sleep(200);
-  const m = S.modalQ.shift(); const host = $('#mdl');
-  if (!m || !host || S.phase !== 'play') { S.modalOn = false; return; }
+/* ---------- 아이템 칸 (직접 눌러서 사용) ---------- */
+function renderItems(newIdx = -1) {
+  const el = $('#sItems'); if (!el) return;
+  const inv = S.inv || [];
+  el.innerHTML = [0, 1].map(i => {
+    const k = inv[i], it = ITEMS[k];
+    if (!it) return `<div class="slot vacant"><span class="se">❔</span><span><span class="sn">빈 칸</span><span class="sd">정답을 맞히면 아이템 상자!</span></span></div>`;
+    return `<button class="slot ${it.kind} ${i === newIdx ? 'new' : ''}" data-i="${i}"><span class="se">${it.emo}</span><span><span class="sn">${it.name}</span><span class="sd">${esc(it.desc)}</span></span></button>`;
+  }).join('');
+  $$('.slot[data-i]', el).forEach(b => b.onclick = () => useSlot(Number(b.dataset.i)));
+}
+function itemGet(k) {
+  const it = ITEMS[k]; if (!it) return;
+  Sound.gift();
+  const l = $('#fxl');
+  if (l) { const d = document.createElement('div'); d.className = 'plus'; d.textContent = `🎁 ${it.emo} ${it.name} 획득!`; l.appendChild(d); setTimeout(() => d.remove(), 1000); }
+  renderItems(S.inv.lastIndexOf(k));
+}
+async function useSlot(i, target = null) {
+  if (S.usingItem || S.phase !== 'play') return;
+  if (S.stunUntil > Date.now()) { toast('미끄러지는 중에는 아이템을 쓸 수 없어요!'); return; }
+  S.usingItem = true;
+  let r;
+  try { r = await S.api.useItem(S.pid, S.tok, i + 1, target); }
+  catch (e) { toast(errMsg(e), 'err'); S.usingItem = false; return; }
+  S.usingItem = false;
+  if (r.items) S.inv = r.items;
+  if (!r.ok) {
+    if (r.reason === 'need_target') { await pickTarget(i, r.targets); return; }
+    const msg = { no_target: '내 앞에 친구가 없어요! 선두일 땐 🚀·🧲·🛡️ 아이템을 써 보세요.', stunned: '미끄러지는 중에는 아이템을 쓸 수 없어요!',
+      race_over: '레이스가 끝났어요.', finished: '이미 결승선을 통과했어요!', no_item: '아이템이 없어요.' }[r.reason] || '아이템을 쓸 수 없어요.';
+    toast(msg); renderItems(); return;
+  }
+  const it = ITEMS[r.item], t = r.target_nickname;
+  let line;
+  if (r.item === 'boost') { S.boostUntil = Date.now() + RULES.BOOST_MS; fxPlus('🚀 +150m 질주!'); Sound.correct(); line = '🚀 부스터 +150m'; }
+  else if (r.item === 'magnet') { S.boostUntil = Date.now() + RULES.BOOST_MS; fxPlus('🧲 슝~ 따라잡기!'); Sound.correct(); line = '🧲 자석'; }
+  else if (r.item === 'shield') { toast('🛡️ 실드 장착! 다음 공격 1번을 막아줘요', 'ok'); Sound.gift(); line = '🛡️ 실드'; }
+  else if (r.item === 'lightning') { Sound.hit(); fxPlus(`⚡ ${r.hit_count}명 명중!`); line = `⚡ 번개 (${r.hit_count}명)`;
+    if (r.blocked_count) toast(`🛡️ ${r.blocked_count}명은 실드로 막았어요`); }
+  else {
+    Sound.hit();
+    if (r.blocked) toast(`🛡️ ${t}님의 실드에 막혔어요!`);
+    else toast({ banana: `🍌 ${t}님 앞에 바나나 투척! 3초 미끄러짐`, popcorn: `🍿 ${t}님에게 팝콘 명중! -50m`, water: `💧 ${t}님에게 물폭탄 명중! -80m` }[r.item], 'ok');
+    line = `${it.emo} ${it.name} → ${t}${r.blocked ? ' (막힘)' : ''}`;
+  }
+  S.log.push(line); saveLog();
+  Object.assign(S.sum.me, { distance: r.distance, has_shield: r.has_shield });
+  renderTop(); renderItems();
+  if (r.finished) renderDone('finish');
+  else pollOnce().then(() => S.phase === 'play' && renderTop()).catch(() => {});
+}
+function pickTarget(slot, targets) {
+  const host = $('#mdl'); if (!host) return Promise.resolve();
   S.modalOn = true;
-  if (m.type === 'attack') await attackModal(host, m.targets); else await giftModal(host);
-  host.innerHTML = ''; S.modalOn = false;
-  if (S.modalQ.length) nextModal();
-}
-function attackModal(host, targets) {
   return new Promise(res => {
-    Sound.gift();
-    host.innerHTML = `<div class="ov modal2"><div class="atk-banner">🎯 공격 찬스! 누구를 쏠까요?</div><div class="muted">3콤보 달성! 💧 물파리로 앞 친구를 -80m!</div>
-      <div class="tbar"><i style="animation-duration:5s"></i></div>
+    host.innerHTML = `<div class="ov modal2"><div class="atk-banner">💧 누구에게 던질까요?</div><div class="muted">앞에 있는 친구를 골라요 (-80m + 2초 멈춤)</div>
+      <div class="tbar"><i style="animation-duration:6s"></i></div>
       <div class="atk-list">${targets.map(t => `<button class="atk-btn" data-id="${t.id}">${kartHTML(t.kart_type, t.id)}<span>${esc(t.nickname)}</span><small>+${fmt(t.distance - S.sum.me.distance)}m 앞</small></button>`).join('')}</div>
-      <button class="btn ghost" id="skip">그냥 달릴래요</button></div>`;
+      <button class="btn ghost" id="skip">나중에 쓸래요</button></div>`;
     let done = false;
-    const finish = () => { if (!done) { done = true; clearTimeout(to); res(); } };
-    const to = setTimeout(finish, 5000);
-    $('#skip', host).onclick = finish;
-    $$('.atk-btn', host).forEach(b => b.onclick = async () => {
-      if (done) return; done = true; clearTimeout(to);
-      try {
-        const r = await S.api.useAttack(S.pid, S.tok, b.dataset.id);
-        if (r.ok) { Sound.hit(); toast(r.blocked ? `🛡️ ${r.target_nickname}님의 실드에 막혔어요!` : `💧 뿅! ${r.target_nickname}님 명중! (-80m)`, r.blocked ? '' : 'ok'); S.items.push(r.blocked ? '💧 물파리(막힘)' : `💧 물파리 → ${r.target_nickname}`); saveItems(); }
-        else toast('공격 기회가 지나갔어요.');
-      } catch (e) { toast(errMsg(e), 'err'); }
-      res();
-    });
-  });
-}
-const GIFT_INFO = {
-  boost: ['🚀', '황금 부스터!', '+150m 대질주!'], shield: ['🛡️', '방어막 실드!', '다음 공격 1번을 막아줘요'],
-  banana: ['🍌', '바나나 투척!', '앞 친구에게 바나나를 던졌어요'], popcorn: ['🍿', '팝콘 발사!', '상위권 친구에게 팝콘을 날렸어요']
-};
-function giftModal(host) {
-  return new Promise(res => {
-    Sound.gift();
-    host.innerHTML = `<div class="ov modal2" id="gbox"><div class="atk-banner">🎁 선물 상자 등장!</div><div class="giftbox">🎁</div><div class="msg">상자를 터치해서 열어 보세요!</div></div>`;
-    let opened = false;
-    const open = async () => {
-      if (opened) return; opened = true; clearTimeout(auto);
-      try {
-        const r = await S.api.openGift(S.pid, S.tok);
-        if (!r.ok) { res(); return; }
-        const [emo, title, sub] = GIFT_INFO[r.kind];
-        let extra = r.target_nickname ? ` → ${r.target_nickname}` : '';
-        if (r.blocked) extra += ' (실드에 막힘!)';
-        host.innerHTML = `<div class="ov modal2"><div class="reward">${emo}</div><div class="atk-banner">${title}</div><div class="msg">${esc(sub + extra)}</div></div>`;
-        Sound.correct();
-        if (r.kind === 'boost') { S.boostUntil = Date.now() + RULES.BOOST_MS; S.sum.me.distance = r.distance; }
-        S.sum.me.has_shield = r.has_shield;
-        S.items.push(`${emo} ${title.replace('!', '')}${extra}`); saveItems();
-        renderTop();
-        await sleep(1600);
-        if (r.finished) { res(); renderDone('finish'); return; }
-      } catch (e) { toast(errMsg(e), 'err'); }
-      res();
-    };
-    $('#gbox', host).onclick = open;
-    const auto = setTimeout(open, 8000);
+    const close = () => { if (done) return; done = true; clearTimeout(to); host.innerHTML = ''; S.modalOn = false; res(); };
+    const to = setTimeout(close, 6000);
+    $('#skip', host).onclick = close;
+    $$('.atk-btn', host).forEach(b => b.onclick = () => { const id = b.dataset.id; close(); useSlot(slot, id); });
   });
 }
 function renderDone(kind) {
   S.phase = 'done'; clearInterval(S.tickT);
-  $('#mdl') && ($('#mdl').innerHTML = ''); S.modalQ = []; S.modalOn = false;
+  $('#mdl') && ($('#mdl').innerHTML = ''); S.modalOn = false;
   if (kind === 'finish') Sound.finish();
   sWrap(`<div class="s-center">
     <div style="font-size:5rem">${kind === 'finish' ? '🏁' : '⏱'}</div>
@@ -1808,12 +1854,12 @@ async function renderResult() {
     <div class="rk">최종 ${r.rank}등 <span class="muted" style="font-size:1.2rem">/ ${r.total}명</span></div>
     <div style="font-weight:800">${esc(msg)}</div>
     <div class="statgrid"><div>달린 거리<b>${fmt(me.distance)}m</b></div><div>정답<b>${me.correct_count} / ${me.answered_count}</b></div>
-      <div>정답률<b>${acc}%</b></div><div>아이템<b>${S.items.length}개</b></div></div>
-    ${S.items.length ? `<div class="items">${S.items.map(i => `<span>${esc(i)}</span>`).join('')}</div>` : ''}
+      <div>정답률<b>${acc}%</b></div><div>사용한 아이템<b>${S.log.length}개</b></div></div>
+    ${S.log.length ? `<div class="items">${S.log.map(i => `<span>${esc(i)}</span>`).join('')}</div>` : ''}
     <button class="btn big ghost" id="again">처음으로</button></div>`);
   $('#again').onclick = () => {
     lsDel(saveKey()); S.unsubEv?.(); clearTimeout(S.pollT);
-    Object.assign(S, { pid: null, tok: null, sum: null, q: null, items: [], unsubEv: null, stunUntil: 0, boostUntil: 0, timeOverAt: 0, modalQ: [], modalOn: false });
+    Object.assign(S, { pid: null, tok: null, sum: null, q: null, log: [], inv: [], unsubEv: null, stunUntil: 0, boostUntil: 0, timeOverAt: 0, modalOn: false });
     renderPin('');
   };
   if (r.rank <= 3) for (let i = 0; i < 24; i++) {

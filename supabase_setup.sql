@@ -39,14 +39,15 @@ create table if not exists public.players (
   q_order        int[] not null default '{}',
   current_q      int  not null default 0,
   has_shield     boolean not null default false,
-  attack_ready   boolean not null default false,
-  gift_pending   boolean not null default false,
+  items          text[] not null default '{}',   -- 아이템 칸 (최대 2개)
   stun_until     timestamptz,
   finished_at    timestamptz,
   created_at     timestamptz not null default now(),
   unique (room_id, nickname)
 );
 create index if not exists players_room_idx on public.players(room_id);
+-- 이전 버전에서 업그레이드하는 경우
+alter table public.players add column if not exists items text[] not null default '{}';
 
 -- 학생 본인 확인용 토큰 (조회 불가)
 create table if not exists public.player_secrets (
@@ -258,12 +259,34 @@ begin
                             'status', v_room.status, 'current_q', v_order[1]);
 end $$;
 
+-- 아이템 상자: 순위가 낮을수록 좋은 아이템이 잘 나옴 (역전 밸런스)
+create or replace function public._roll_item(p_room uuid, p_player uuid) returns text
+language plpgsql volatile as $$
+declare v_tier text; v_allow boolean; w jsonb; v_total numeric; r numeric; acc numeric := 0; rec record;
+begin
+  v_tier  := public._tier(p_room, p_player);
+  v_allow := coalesce((select (settings->>'allow_attack')::boolean from public.rooms where id = p_room), true);
+  w := case v_tier
+    when 'top'    then '{"banana":30,"popcorn":10,"water":15,"boost":25,"shield":20}'
+    when 'mid'    then '{"banana":20,"popcorn":20,"water":20,"boost":20,"magnet":10,"shield":10}'
+    else               '{"popcorn":15,"water":15,"lightning":10,"boost":25,"magnet":25,"shield":10}'
+  end::jsonb;
+  if not v_allow then w := w - 'banana' - 'popcorn' - 'water' - 'lightning'; end if;
+  select sum(value::numeric) into v_total from jsonb_each_text(w);
+  r := random() * v_total;
+  for rec in select key, value::numeric as val from jsonb_each_text(w) loop
+    acc := acc + rec.val;
+    if r < acc then return rec.key; end if;
+  end loop;
+  return 'boost';
+end $$;
+
 create or replace function public.submit_answer(p_player_id uuid, p_token uuid, p_question_idx int, p_selected int)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v players; v_room rooms; v_now timestamptz := now();
-  v_ans int; v_correct boolean; v_n int; v_next int; v_allow boolean;
-  v_before uuid; v_finished boolean := false; v_targets jsonb := '[]'::jsonb; v_rank bigint; v_tier text; v_prob numeric;
+  v_ans int; v_correct boolean; v_n int; v_next int;
+  v_before uuid; v_finished boolean := false; v_rank bigint; v_tier text; v_prob numeric; v_new text;
 begin
   v := _auth(p_player_id, p_token);
   select * into v_room from rooms where id = v.room_id;
@@ -289,9 +312,7 @@ begin
   select (answers->>(p_question_idx::text))::int into v_ans from room_secrets where room_id = v.room_id;
   v_correct := (v_ans = p_selected);
   v_n := jsonb_array_length(v_room.questions);
-  v_allow := coalesce((v_room.settings->>'allow_attack')::boolean, true);
 
-  -- 다음 문제: 개인별 셔플 순서 → 다 풀면 무작위 순환
   if v.answered_count + 1 < v_n then
     v_next := v.q_order[v.answered_count + 2];
   else
@@ -304,146 +325,148 @@ begin
   if v_correct then
     update players set
       distance = distance + 100, combo = combo + 1, correct_count = correct_count + 1,
-      answered_count = answered_count + 1, current_q = v_next,
-      attack_ready = (v_allow and (combo + 1) % 3 = 0)
+      answered_count = answered_count + 1, current_q = v_next
     where id = v.id returning * into v;
     perform _event(v.room_id, 'boost', format('🚀 [%s]님이 정답을 맞히고 5초 부스터로 질주합니다!', v.nickname), v.id, null);
     v_finished := _after_move(v.id);
     perform _lead_check(v.room_id, v.id, v_before);
+    -- 아이템 상자 (칸이 2개 미만일 때): 3콤보마다 확정, 그 외에는 순위별 확률
+    if not v_finished and coalesce(array_length(v.items, 1), 0) < 2 then
+      v_tier := _tier(v.room_id, v.id);
+      v_prob := case v_tier when 'top' then 0.35 when 'mid' then 0.5 else 0.7 end;
+      if v.combo % 3 = 0 or random() < v_prob then
+        v_new := _roll_item(v.room_id, v.id);
+        update players set items = array_append(items, v_new) where id = v.id;
+      end if;
+    end if;
   else
     update players set
-      combo = 0, answered_count = answered_count + 1, current_q = v_next, attack_ready = false,
+      combo = 0, answered_count = answered_count + 1, current_q = v_next,
       stun_until = v_now + interval '3 seconds'
     where id = v.id returning * into v;
     perform _event(v.room_id, 'banana', format('🍌 [%s]님이 바나나 껍질을 밟고 3초간 미끄러집니다!', v.nickname), v.id, null);
   end if;
 
-  -- 선물 상자: 3문제마다 하위권 우대 확률
-  if not v_finished and v.answered_count % 3 = 0 and not v.gift_pending then
-    v_tier := _tier(v.room_id, v.id);
-    v_prob := case v_tier when 'top' then 0.15 when 'mid' then 0.25 else 0.40 end;
-    if random() < v_prob then
-      update players set gift_pending = true where id = v.id;
-    end if;
-  end if;
-
   select * into v from players where id = v.id;
-  if v.attack_ready then v_targets := _attack_targets(v.id); end if;
   select r.rk into v_rank from _ranked(v.room_id) r where r.id = v.id;
 
   return jsonb_build_object(
     'ok', true, 'correct', v_correct, 'correct_index', v_ans,
     'distance', v.distance, 'combo', v.combo, 'has_shield', v.has_shield,
     'stun_until', _ms(v.stun_until), 'current_q', v.current_q,
-    'attack_ready', v.attack_ready, 'attack_targets', v_targets,
-    'gift', v.gift_pending, 'finished', v.finished_at is not null,
-    'rank', v_rank, 'server_now', _ms(v_now));
+    'items', to_jsonb(v.items), 'new_item', v_new,
+    'finished', v.finished_at is not null, 'rank', v_rank, 'server_now', _ms(v_now));
 end $$;
 
-create or replace function public.use_attack(p_player_id uuid, p_token uuid, p_target_id uuid)
-returns jsonb language plpgsql security definer set search_path = public as $$
-declare v players; t players; v_room rooms;
+-- 공격 1명 적용 (실드가 있으면 막힘)
+create or replace function public._hit(p_room uuid, p_actor players, p_target uuid, p_kind text, p_meters int, p_stun_ms int, p_msg text)
+returns boolean language plpgsql as $$
+declare t players;
 begin
-  perform 1 from players where id in (p_player_id, p_target_id) order by id for update;
-  v := _auth(p_player_id, p_token);
-  if not v.attack_ready then return jsonb_build_object('ok', false, 'reason', 'no_attack'); end if;
-  select * into v_room from rooms where id = v.room_id;
-  if v_room.status <> 'racing' then return jsonb_build_object('ok', false, 'reason', 'race_over'); end if;
-  select * into t from players where id = p_target_id and room_id = v.room_id;
-  if not found or t.id = v.id or t.finished_at is not null then
-    return jsonb_build_object('ok', false, 'reason', 'bad_target');
-  end if;
-
-  update players set attack_ready = false where id = v.id;
-
+  select * into t from players where id = p_target for update;
   if t.has_shield then
     update players set has_shield = false where id = t.id;
-    perform _event(v.room_id, 'shield',
-      format('🛡️ [%s]님이 실드로 [%s]님의 물파리 공격을 막아냈습니다!', t.nickname, v.nickname), v.id, t.id);
-    return jsonb_build_object('ok', true, 'blocked', true, 'target_nickname', t.nickname);
+    perform _event(p_room, 'shield', format('🛡️ [%s]님이 실드로 [%s]님의 %s 공격을 막아냈습니다!', t.nickname, p_actor.nickname,
+      case p_kind when 'banana' then '바나나' when 'popcorn' then '팝콘' when 'attack' then '물폭탄' else '번개' end), p_actor.id, t.id);
+    return false;
   end if;
-
-  update players set distance = greatest(0, distance - 80),
-                     stun_until = greatest(coalesce(stun_until, now()), now() + interval '2 seconds')
+  update players set distance = greatest(0, distance - p_meters),
+    stun_until = case when p_stun_ms > 0 then greatest(coalesce(stun_until, now()), now() + make_interval(secs => p_stun_ms / 1000.0)) else stun_until end
   where id = t.id;
-  perform _event(v.room_id, 'attack',
-    format('💧 [%s]님이 3콤보 달성! 앞선 [%s]님의 카트를 뿅! 쏘아 맞혔습니다!', v.nickname, t.nickname), v.id, t.id);
-  return jsonb_build_object('ok', true, 'blocked', false, 'target_nickname', t.nickname);
+  if p_msg is not null then perform _event(p_room, p_kind, p_msg, p_actor.id, t.id); end if;
+  return true;
 end $$;
 
-create or replace function public.open_gift(p_player_id uuid, p_token uuid)
+-- 아이템 사용: 칸 번호(1~2)를 눌러서 직접 사용. 물폭탄은 대상 선택 필요.
+create or replace function public.use_item(p_player_id uuid, p_token uuid, p_slot int, p_target_id uuid default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
-  v players; t players; v_room rooms; v_tier text; v_allow boolean; v_kind text;
-  w_boost numeric; r numeric; v_tr bigint; v_blocked boolean := false; v_before uuid; v_has_target boolean := false;
+  v players; t players; v_room rooms; v_item text; v_targets jsonb; v_before uuid;
+  v_hit boolean; v_cnt int := 0; v_blocked int := 0; v_rank bigint; v_gain int; rec record;
 begin
   v := _auth(p_player_id, p_token);
-  if not v.gift_pending then return jsonb_build_object('ok', false, 'reason', 'no_gift'); end if;
-  update players set gift_pending = false where id = v.id;
   select * into v_room from rooms where id = v.room_id;
-  if v_room.status <> 'racing' or v.finished_at is not null then
-    return jsonb_build_object('ok', false, 'reason', 'race_over');
+  if v_room.status <> 'racing' then return jsonb_build_object('ok', false, 'reason', 'race_over'); end if;
+  if v.finished_at is not null then return jsonb_build_object('ok', false, 'reason', 'finished'); end if;
+  if v.stun_until is not null and v.stun_until > now() then
+    return jsonb_build_object('ok', false, 'reason', 'stunned', 'stun_until', _ms(v.stun_until), 'server_now', _ms(now()));
   end if;
+  if p_slot is null or p_slot < 1 or p_slot > coalesce(array_length(v.items, 1), 0) then
+    return jsonb_build_object('ok', false, 'reason', 'no_item', 'items', to_jsonb(v.items));
+  end if;
+  v_item := v.items[p_slot];
 
-  v_tier  := _tier(v.room_id, v.id);
-  v_allow := coalesce((v_room.settings->>'allow_attack')::boolean, true);
-  w_boost := case when v_tier = 'bottom' then 60 else 30 end;   -- 하위권: 황금 부스터 확률 2배
-  r := random() * (w_boost + 25 + case when v_allow then 45 else 0 end);
-  v_kind := case when r < w_boost then 'boost'
-                 when r < w_boost + 25 then 'shield'
-                 when r < w_boost + 50 then 'banana'
-                 else 'popcorn' end;
-
-  if v_kind = 'banana' then
-    select p.* into t from players p
-    where p.room_id = v.room_id and p.id <> v.id and p.finished_at is null and p.distance > v.distance
-    order by p.distance asc limit 1 for update;
-    v_has_target := found;
-    if not v_has_target then v_kind := 'shield'; end if;
-  elsif v_kind = 'popcorn' then
-    select p.* into t from (select id, rk from _ranked(v.room_id) where rk <= 3) rr
-      join players p on p.id = rr.id
-    where p.id <> v.id and p.finished_at is null
-    order by random() limit 1;
-    v_has_target := found;
-    if v_has_target then
-      select r2.rk into v_tr from _ranked(v.room_id) r2 where r2.id = t.id;
+  -- 대상 확인 (대상이 없으면 아이템을 쓰지 않고 그대로 둠)
+  if v_item = 'banana' then
+    select p.* into t from players p where p.room_id = v.room_id and p.id <> v.id and p.finished_at is null and p.distance > v.distance
+      order by p.distance asc limit 1;
+    if not found then return jsonb_build_object('ok', false, 'reason', 'no_target', 'items', to_jsonb(v.items)); end if;
+  elsif v_item = 'popcorn' then
+    select p.* into t from _ranked(v.room_id) r join players p on p.id = r.id
+      where p.id <> v.id and p.finished_at is null order by r.rk limit 1;
+    if not found then return jsonb_build_object('ok', false, 'reason', 'no_target', 'items', to_jsonb(v.items)); end if;
+    select r.rk into v_rank from _ranked(v.room_id) r where r.id = t.id;
+  elsif v_item = 'water' then
+    v_targets := _attack_targets(v.id);
+    if jsonb_array_length(v_targets) = 0 then return jsonb_build_object('ok', false, 'reason', 'no_target', 'items', to_jsonb(v.items)); end if;
+    if p_target_id is null or not exists (select 1 from jsonb_array_elements(v_targets) e where (e->>'id')::uuid = p_target_id) then
+      return jsonb_build_object('ok', false, 'reason', 'need_target', 'targets', v_targets, 'items', to_jsonb(v.items));
     end if;
-    if not v_has_target then v_kind := 'shield'; end if;
+    select * into t from players where id = p_target_id;
+  elsif v_item = 'lightning' then
+    if not exists (select 1 from players p where p.room_id = v.room_id and p.id <> v.id and p.finished_at is null and p.distance > v.distance) then
+      return jsonb_build_object('ok', false, 'reason', 'no_target', 'items', to_jsonb(v.items));
+    end if;
   end if;
 
-  if v_kind = 'boost' then
+  -- 아이템 소모
+  update players set items = items[1:p_slot - 1] || items[p_slot + 1:] where id = v.id;
+
+  if v_item = 'boost' then
     v_before := _leader(v.room_id);
     update players set distance = distance + 150 where id = v.id;
-    perform _event(v.room_id, 'gift',
-      format('🎁 [%s]님이 선물 상자에서 황금 부스터(+150m)를 뽑았습니다! 대역전!', v.nickname), v.id, null);
-    perform _after_move(v.id);
-    perform _lead_check(v.room_id, v.id, v_before);
-  elsif v_kind = 'shield' then
+    perform _event(v.room_id, 'item', format('🚀 [%s]님이 부스터 아이템을 터뜨려 +150m 질주합니다!', v.nickname), v.id, null);
+    perform _after_move(v.id); perform _lead_check(v.room_id, v.id, v_before);
+  elsif v_item = 'magnet' then
+    select p.* into t from players p where p.room_id = v.room_id and p.id <> v.id and p.finished_at is null and p.distance > v.distance
+      order by p.distance asc limit 1;
+    v_before := _leader(v.room_id);
+    if found then
+      v_gain := least(greatest(50, t.distance - 10 - v.distance), 300);
+      update players set distance = distance + v_gain where id = v.id;
+      perform _event(v.room_id, 'item', format('🧲 [%s]님이 자석으로 [%s]님 바로 뒤까지 끌려갑니다! (+%sm)', v.nickname, t.nickname, v_gain), v.id, null);
+    else
+      v_gain := 100;
+      update players set distance = distance + v_gain where id = v.id;
+      perform _event(v.room_id, 'item', format('🧲 [%s]님이 자석을 써서 +100m 앞으로 나갑니다!', v.nickname), v.id, null);
+    end if;
+    perform _after_move(v.id); perform _lead_check(v.room_id, v.id, v_before);
+  elsif v_item = 'shield' then
     update players set has_shield = true where id = v.id;
-    perform _event(v.room_id, 'gift',
-      format('🎁 [%s]님이 선물 상자에서 방어막 실드를 얻었습니다!', v.nickname), v.id, null);
-  elsif t.has_shield then
-    v_blocked := true;
-    update players set has_shield = false where id = t.id;
-    perform _event(v.room_id, 'shield',
-      format('🛡️ [%s]님이 실드로 [%s]님의 %s 공격을 막아냈습니다!', t.nickname, v.nickname,
-             case when v_kind = 'banana' then '바나나' else '팝콘' end), v.id, t.id);
-  elsif v_kind = 'banana' then
-    update players set stun_until = greatest(coalesce(stun_until, now()), now() + interval '3 seconds') where id = t.id;
-    perform _event(v.room_id, 'banana',
-      format('🍌 [%s]님이 [%s]님 앞에 바나나를 던졌습니다!', v.nickname, t.nickname), v.id, t.id);
-  else
-    update players set distance = greatest(0, distance - 50) where id = t.id;
-    perform _event(v.room_id, 'popcorn',
-      format('🍿 [%s]님이 날린 팝콘 과자가 %s등 [%s]님의 카트를 강타했습니다!', v.nickname, v_tr, t.nickname), v.id, t.id);
+    perform _event(v.room_id, 'item', format('🛡️ [%s]님이 방어막 실드를 장착했습니다!', v.nickname), v.id, null);
+  elsif v_item = 'banana' then
+    v_hit := _hit(v.room_id, v, t.id, 'banana', 0, 3000, format('🍌 [%s]님이 [%s]님 앞에 바나나를 던졌습니다! (3초 미끄러짐)', v.nickname, t.nickname));
+  elsif v_item = 'popcorn' then
+    v_hit := _hit(v.room_id, v, t.id, 'popcorn', 50, 0, format('🍿 [%s]님이 날린 팝콘 과자가 %s등 [%s]님의 카트를 강타했습니다! (-50m)', v.nickname, v_rank, t.nickname));
+  elsif v_item = 'water' then
+    v_hit := _hit(v.room_id, v, t.id, 'attack', 80, 2000, format('💧 [%s]님이 앞선 [%s]님에게 물폭탄을 뿅! (-80m)', v.nickname, t.nickname));
+  elsif v_item = 'lightning' then
+    for rec in select p.id from players p where p.room_id = v.room_id and p.id <> v.id and p.finished_at is null and p.distance > v.distance loop
+      if _hit(v.room_id, v, rec.id, 'lightning_hit', 40, 2000, '⚡') then v_cnt := v_cnt + 1; else v_blocked := v_blocked + 1; end if;
+    end loop;
+    perform _event(v.room_id, 'lightning', format('⚡ [%s]님이 번개를 내리쳐 앞선 %s명을 모두 멈춰 세웠습니다! (-40m)', v.nickname, v_cnt), v.id, null);
   end if;
 
   select * into v from players where id = v.id;
-  return jsonb_build_object('ok', true, 'kind', v_kind, 'blocked', v_blocked,
-    'target_nickname', case when v_has_target then t.nickname else null end,
-    'distance', v.distance, 'has_shield', v.has_shield, 'finished', v.finished_at is not null);
+  return jsonb_build_object('ok', true, 'item', v_item,
+    'blocked', case when v_item in ('banana','popcorn','water') then not v_hit else false end,
+    'target_nickname', case when v_item in ('banana','popcorn','water') then t.nickname else null end,
+    'hit_count', v_cnt, 'blocked_count', v_blocked,
+    'distance', v.distance, 'has_shield', v.has_shield, 'items', to_jsonb(v.items), 'finished', v.finished_at is not null);
 end $$;
+
+drop function if exists public.use_attack(uuid, uuid, uuid);
+drop function if exists public.open_gift(uuid, uuid);
 
 -- 학생 화면 3초 폴링용 경량 요약
 create or replace function public.get_my_rank_summary(p_player_id uuid, p_token uuid)
@@ -476,10 +499,10 @@ begin
     'top3', v_top, 'ahead', v_ahead, 'behind', v_behind,
     'me', jsonb_build_object('id', v.id, 'nickname', v.nickname, 'kart_type', v.kart_type,
       'distance', v.distance, 'combo', v.combo, 'has_shield', v.has_shield,
-      'stun_until', _ms(v.stun_until), 'attack_ready', v.attack_ready, 'gift_pending', v.gift_pending,
+      'stun_until', _ms(v.stun_until), 'items', to_jsonb(v.items),
       'current_q', v.current_q, 'correct_count', v.correct_count, 'answered_count', v.answered_count,
       'finished', v.finished_at is not null),
-    'attack_targets', case when v.attack_ready then _attack_targets(v.id) else '[]'::jsonb end);
+    'attack_targets', _attack_targets(v.id));
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -494,6 +517,8 @@ revoke all on function public._event(uuid, text, text, uuid, uuid)      from pub
 revoke all on function public._attack_targets(uuid)                     from public;
 revoke all on function public._after_move(uuid)                         from public;
 revoke all on function public._lead_check(uuid, uuid, uuid)             from public;
+revoke all on function public._roll_item(uuid, uuid)                    from public;
+revoke all on function public._hit(uuid, public.players, uuid, text, int, int, text) from public;
 
 do $$
 declare r text;
@@ -502,10 +527,11 @@ begin
     if exists (select 1 from pg_roles where rolname = r) then
       execute format('revoke all on function public._ms(timestamptz), public._ranked(uuid), public._leader(uuid),
         public._tier(uuid,uuid), public._auth(uuid,uuid), public._event(uuid,text,text,uuid,uuid),
-        public._attack_targets(uuid), public._after_move(uuid), public._lead_check(uuid,uuid,uuid) from %I', r);
+        public._attack_targets(uuid), public._after_move(uuid), public._lead_check(uuid,uuid,uuid),
+        public._roll_item(uuid,uuid), public._hit(uuid,public.players,uuid,text,int,int,text) from %I', r);
       execute format('grant execute on function public.create_room(jsonb,jsonb,jsonb), public.start_race(uuid,uuid),
         public.end_race(uuid,uuid), public.join_room(text,text,text), public.submit_answer(uuid,uuid,int,int),
-        public.use_attack(uuid,uuid,uuid), public.open_gift(uuid,uuid), public.get_my_rank_summary(uuid,uuid) to %I', r);
+        public.use_item(uuid,uuid,int,uuid), public.get_my_rank_summary(uuid,uuid) to %I', r);
     end if;
   end loop;
 end $$;

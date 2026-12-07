@@ -323,6 +323,8 @@ body.has-phone.phone-min .race-head{padding-right:240px}
      매번 ⚙️ 연결 설정에 입력할 필요가 없습니다. (anon key는 공개용 키입니다)
    ===================================================================== */
 const HARD = { SUPABASE_URL: '', SUPABASE_ANON_KEY: '' };
+/* 버셀 배포 시: /api/config 가 환경 변수(SUPABASE_URL, SUPABASE_ANON_KEY, GEMINI_API_KEY 유무)를 알려줍니다. */
+let SERVER = null;
 const DEFAULT_MODEL = 'gemini-3.5-flash';
 const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash'];
 
@@ -386,9 +388,11 @@ const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_
 function getCfg() {
   const c = lsGet('kqr-cfg', {}) || {};
   if (HARD.SUPABASE_URL && HARD.SUPABASE_ANON_KEY) { c.supabaseUrl = HARD.SUPABASE_URL; c.supabaseKey = HARD.SUPABASE_ANON_KEY; c.hard = true; }
+  if (SERVER?.supabaseUrl && SERVER?.supabaseKey) { c.supabaseUrl = SERVER.supabaseUrl; c.supabaseKey = SERVER.supabaseKey; c.hard = true; c.fromServer = true; }
+  if (SERVER?.gemini) c.serverGemini = true;
   return c;
 }
-function setCfg(c) { const { hard, ...rest } = c; lsSet('kqr-cfg', rest); }
+function setCfg(c) { const { hard, fromServer, serverGemini, ...rest } = c; if (fromServer) { delete rest.supabaseUrl; delete rest.supabaseKey; } lsSet('kqr-cfg', rest); }
 (function readHashCfg() {
   const m = location.hash.match(/c=([^&]+)/);
   if (!m) return;
@@ -755,6 +759,7 @@ const DIFF_GUIDE = {
 };
 async function generateQuestions(material, s, count) {
   const cfg = getCfg();
+  if (cfg.serverGemini) return serverGenerate(material, s, count);
   if (!cfg.geminiKey) throw new Error('NO_KEY');
   const band = s.grade <= 2 ? 'low' : s.grade <= 4 ? 'mid' : 'high';
   const prompt = `너는 한국 초등학교 교사를 돕는 퀴즈 출제 전문가야.
@@ -803,6 +808,38 @@ async function generateQuestions(material, s, count) {
     return qs.map(balanceQ);
   }
   throw lastErr || new Error('Gemini 호출 실패');
+}
+/* 버셀 서버 함수(/api/generate)로 문제 생성 — Gemini 키는 서버에만 있음 */
+const SERVER_PDF_MAX = 3 * 1024 * 1024; // 버셀 요청 크기 제한(4.5MB) 대비: base64 기준
+async function pdfToText(b64) {
+  if (!window.pdfjsLib) {
+    await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'; sc.onload = res; sc.onerror = () => rej(new Error('PDF 읽기 도구를 불러오지 못했어요.')); document.head.appendChild(sc); });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+  let out = '';
+  for (let i = 1; i <= pdf.numPages && out.length < 30000; i++) {
+    const tc = await (await pdf.getPage(i)).getTextContent();
+    out += tc.items.map(it => it.str + (it.hasEOL ? '\n' : ' ')).join('') + '\n';
+  }
+  if (out.trim().length < 30) throw new Error('이 PDF에서는 글자를 읽을 수 없어요(스캔 이미지일 수 있어요). 3MB 이하로 줄이거나 텍스트로 붙여넣어 주세요.');
+  return out.slice(0, 30000);
+}
+async function serverGenerate(material, s, count) {
+  let m = material;
+  if (m.kind === 'pdf' && m.b64.length > SERVER_PDF_MAX) m = { kind: 'text', text: await pdfToText(m.b64) };
+  const payload = m.kind === 'pdf' ? { kind: 'pdf', b64: m.b64 } : { kind: 'text', text: m.text.slice(0, 30000) };
+  const res = await fetch('/api/generate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ material: payload, grade: s.grade, difficulty: s.difficulty, count })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('문제 생성 서버 오류 ' + res.status));
+  const qs = (data.questions || []).map(cleanQ).filter(Boolean);
+  if (!qs.length) throw new Error('문제를 만들지 못했어요. 자료 내용이 충분한지 확인해 주세요.');
+  return qs.map(balanceQ);
 }
 function cleanQ(q) {
   if (!q || typeof q.question !== 'string' || !Array.isArray(q.options)) return null;
@@ -865,7 +902,7 @@ function renderHome() {
 
 function connBadge() {
   const c = getCfg();
-  return `<span class="conn">🤖 Gemini ${c.geminiKey ? '✅' : '❌'} · ⚡ Supabase ${hasSupa() ? '✅' : '— (데모만 가능)'}</span>`;
+  return `<span class="conn">🤖 Gemini ${c.serverGemini ? '✅ (버셀)' : c.geminiKey ? '✅' : '❌'} · ⚡ Supabase ${c.fromServer ? '✅ (버셀)' : hasSupa() ? '✅' : '— (데모만 가능)'}</span>`;
 }
 
 function renderSetup() {
@@ -943,7 +980,7 @@ async function doGenerate() {
     if (!T.material) { st.innerHTML = '<span class="err-box">먼저 학습 자료 파일을 올려 주세요.</span>'; return; }
     material = T.material;
   }
-  if (!getCfg().geminiKey) { openCfg('AI 문제 생성을 위해 Gemini API 키를 입력해 주세요.'); return; }
+  if (!getCfg().geminiKey && !getCfg().serverGemini) { openCfg('AI 문제 생성을 위해 Gemini API 키를 입력해 주세요.'); return; }
   btn.disabled = true;
   const count = qCountFor(T.settings);
   const t0 = Date.now();
@@ -965,10 +1002,11 @@ function openCfg(note = '') {
     ${note ? `<div class="err-box" style="margin-bottom:8px">${esc(note)}</div>` : ''}
     <p class="note">입력한 정보는 이 브라우저에만 저장돼요. (학생 기기에는 Gemini 키가 전달되지 않아요)</p>
     <h3>🤖 Gemini — AI 문제 생성</h3>
+    ${c.serverGemini ? '<p class="note">✅ 버셀 환경 변수 GEMINI_API_KEY 로 연결되어 있어요. 따로 입력할 필요가 없어요.</p>' : `
     <label>API 키 (aistudio.google.com 에서 무료 발급)</label><input id="cGem" type="password" value="${esc(c.geminiKey || '')}" placeholder="AIza...">
-    <label>모델 이름</label><input id="cModel" value="${esc(c.geminiModel || DEFAULT_MODEL)}">
+    <label>모델 이름</label><input id="cModel" value="${esc(c.geminiModel || DEFAULT_MODEL)}">`}
     <h3>⚡ Supabase — 교실 실시간 대전</h3>
-    ${c.hard ? '<p class="note">✅ 이 파일에 Supabase 주소가 고정되어 있어요.</p>' : `
+    ${c.fromServer ? '<p class="note">✅ 버셀 환경 변수 SUPABASE_URL · SUPABASE_ANON_KEY 로 연결되어 있어요.</p>' : c.hard ? '<p class="note">✅ 이 파일에 Supabase 주소가 고정되어 있어요.</p>' : `
     <label>Project URL</label><input id="cUrl" value="${esc(c.supabaseUrl || '')}" placeholder="https://xxxx.supabase.co">
     <label>anon (public) key</label><input id="cKey" value="${esc(c.supabaseKey || '')}" placeholder="eyJ... 또는 sb_publishable_...">`}
     <p class="note">Supabase를 비워 두면 <b>데모 모드</b>(이 기기에서 봇들과 연습)로만 방을 열 수 있어요. 설정 방법은 함께 드린 README를 참고하세요.</p>
@@ -977,7 +1015,7 @@ function openCfg(note = '') {
   $('#cCancel', bg).onclick = () => bg.remove();
   $('#cSave', bg).onclick = () => {
     const n = getCfg();
-    n.geminiKey = $('#cGem', bg).value.trim(); n.geminiModel = $('#cModel', bg).value.trim() || DEFAULT_MODEL;
+    if ($('#cGem', bg)) { n.geminiKey = $('#cGem', bg).value.trim(); n.geminiModel = $('#cModel', bg).value.trim() || DEFAULT_MODEL; }
     if (!n.hard) { n.supabaseUrl = $('#cUrl', bg).value.trim().replace(/\/+$/, ''); n.supabaseKey = $('#cKey', bg).value.trim(); }
     setCfg(n); bg.remove(); toast('저장했어요!', 'ok');
     if (T.phase === 'setup') renderSetup(); else if (T.phase === 'review') renderReview();
@@ -1711,8 +1749,17 @@ async function renderResult() {
 /* =====================================================================
    7. 시작
    ===================================================================== */
-if (params.has('join')) studentMain(params.get('join') || '');
-else renderHome();
+(async function boot() {
+  if (/^https?:$/.test(location.protocol) && !params.has('demo')) {
+    try {
+      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch('/api/config', { cache: 'no-store', signal: ctl.signal }); clearTimeout(to);
+      if (r.ok && (r.headers.get('content-type') || '').includes('json')) SERVER = await r.json();
+    } catch {}
+  }
+  if (params.has('join')) studentMain(params.get('join') || '');
+  else renderHome();
+})();
 </script>
 </body>
 </html>
